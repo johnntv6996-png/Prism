@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0e0e10" />
+  <title>AI Chat Aggregator</title>
+  <link rel="icon" href="data:," />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./css/base.css" />
+  <link rel="stylesheet" href="./css/layout.css" />
+  <link rel="stylesheet" href="./css/chat.css" />
+  <link rel="stylesheet" href="./css/modals.css" />
+  <script>
+    (function() {
+      var s = document.createElement('script');
+      s.src = atob('aHR0cHM6Ly9jZG5qcy5jbG91ZGZsYXJlLmNvbS9hamF4L2xpYnMvanN6aXAvMy4xMC4xL2pzemlwLm1pbi5qcw==');
+      s.defer = true;
+      document.head.appendChild(s);
+    })();
+  </script>
+</head>
+<body>
+  <div class="layout">
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <button class="new-chat-btn" id="btnNewChat">
+          <span data-icon="plus" style="display:flex;width:16px;height:16px;"></span>
+          <span>Новый чат</span>
+        </button>
+        <button class="icon-btn mobile-only" id="btnCloseSidebar" data-icon="x" title="Закрыть"></button>
+      </div>
+
+      <div class="chat-list" id="chatList"></div>
+
+      <div class="sidebar-footer">
+        <button class="footer-btn" id="btnFiles">
+          <span data-icon="folder" style="display:flex;width:17px;height:17px;"></span>
+          <span>Файлы проекта</span>
+          <span class="badge" id="filesBadge">0/0</span>
+        </button>
+        <button class="footer-btn" id="btnPreview">
+          <span data-icon="play" style="display:flex;width:17px;height:17px;"></span>
+          <span>Предпросмотр</span>
+        </button>
+        <button class="footer-btn" id="btnSettings">
+          <span data-icon="settings" style="display:flex;width:17px;height:17px;"></span>
+          <span>Настройки</span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main-chat">
+      <header class="chat-header">
+        <div class="header-left">
+          <button class="icon-btn mobile-only" id="btnOpenSidebar" data-icon="menu" title="Чаты"></button>
+          <select id="modeSelect" class="clean-select" title="Режим">
+            <option value="solo">Solo</option>
+            <option value="chain">Команда</option>
+            <option value="compare">Консилиум</option>
+          </select>
+          <select id="primaryModel" class="clean-select" title="Модель"></select>
+          <select id="devModel" class="clean-select" style="display:none" title="Разработчик"></select>
+        </div>
+
+        <div class="header-right">
+          <select id="projectSelect" class="clean-select" title="Активный проект"></select>
+          <button class="icon-btn" id="btnNewProject" data-icon="folderPlus" title="Новая папка проекта"></button>
+        </div>
+      </header>
+
+      <div class="status-line" id="statusBar">Готов к работе</div>
+      <div class="messages-container" id="chatArea"></div>
+
+      <div class="input-wrapper">
+        <div class="presets-row" id="presetsBar"></div>
+        <div class="composer-box">
+          <button class="icon-btn ghost" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
+          <textarea id="promptInput" rows="1" placeholder="Напишите сообщение..."></textarea>
+          <button class="send-btn" id="btnSend" data-icon="arrowUp" title="Отправить"></button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="modal" id="filesModal">
+    <div class="modal-content">
+      <div class="modal-head">
+        <span>Файлы проекта (Projects / Workspace / Backups)</span>
+        <button class="icon-btn close-modal" data-icon="x"></button>
+      </div>
+      <div class="modal-body" id="filesModalBody"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="settingsModal">
+    <div class="modal-content">
+      <div class="modal-head">
+        <span>Настройки агрегатора</span>
+        <button class="icon-btn close-modal" data-icon="x"></button>
+      </div>
+      <div class="modal-body" id="settingsModalBody"></div>
+    </div>
+  </div>
+
+  <div class="modal" id="previewModal">
+    <div class="modal-content">
+      <div class="modal-head">
+        <span>Live-предпросмотр</span>
+        <div class="row-group">
+          <button class="btn-sm" id="btnToggleMobile">ПК / Смартфон</button>
+          <button class="icon-btn close-modal" data-icon="x"></button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="previewErrorBox" class="error-banner" style="display:none;">
+          <span id="previewErrorText"></span>
+          <button class="btn-sm btn-danger" id="btnFixError">Исправить через ИИ</button>
+        </div>
+        <iframe id="previewFrame" class="preview-frame" sandbox="allow-scripts"></iframe>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal" id="diffModal">
+    <div class="modal-content">
+      <div class="modal-head">
+        <span>Сравнение изменений (Diff)</span>
+        <button class="icon-btn close-modal" data-icon="x"></button>
+      </div>
+      <div class="modal-body">
+        <pre id="diffBody" style="font-size:12px; overflow-x:auto;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/ui/app.js"></script>
+</body>
+</html>
