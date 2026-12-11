@@ -5,6 +5,7 @@ export const PROVIDER_PRESETS = {
     model: '',
     apiKeys: [],
     enabled: true,
+    useProxy: false,
     temperature: 0.3,
     maxTokens: 8192,
     autoContinue: true,
@@ -16,6 +17,7 @@ export const PROVIDER_PRESETS = {
     model: 'glm-4.7-flash',
     apiKeys: [],
     enabled: true,
+    useProxy: true,
     temperature: 0.25,
     maxTokens: 8192,
     autoContinue: true,
@@ -27,6 +29,7 @@ export const PROVIDER_PRESETS = {
     model: 'gemini-2.5-pro',
     apiKeys: [],
     enabled: true,
+    useProxy: false,
     temperature: 0.3,
     maxTokens: 8192,
     autoContinue: true,
@@ -38,6 +41,7 @@ export const PROVIDER_PRESETS = {
     model: 'deepseek/deepseek-r1:free',
     apiKeys: [],
     enabled: true,
+    useProxy: false,
     temperature: 0.3,
     maxTokens: 8192,
     autoContinue: true,
@@ -49,6 +53,7 @@ export const PROVIDER_PRESETS = {
     model: 'qwen/qwen3-32b',
     apiKeys: [],
     enabled: true,
+    useProxy: false,
     temperature: 0.3,
     maxTokens: 8192,
     autoContinue: true,
@@ -58,6 +63,7 @@ export const PROVIDER_PRESETS = {
 
 export const DEFAULT_STATE = {
   activeProject: 'default_app',
+  corsProxy: '',
   github: { token: '', repo: '', branch: 'main', rootPath: '', autoPush: false },
   providers: [{ id: 'prov_1', ...structuredClone(PROVIDER_PRESETS.zai) }],
   roles: {
@@ -85,4 +91,3 @@ export const DEFAULT_STATE = {
   workspace: { default_app: {} },
   backups: {}
 };
-

@@ -7,12 +7,15 @@ import { escapeHtml } from './dom.js';
 const cachedModels = {};
 const manualMode = {};
 
-export function renderProvidersAccordion(onChanged) {
+export function renderProvidersAccordion() {
   return `
     <details class="acc-block" open>
       <summary class="acc-head">1. Провайдеры и пулы ключей (${Storage.state.providers.length})</summary>
       <div class="acc-body">
         <div class="row-group">
+          <input type="text" id="inpCorsProxy" value="${escapeHtml(Storage.state.corsProxy)}" placeholder="URL Cloudflare Worker (для обхода CORS у Z.ai)" style="flex:1;" />
+        </div>
+        <div class="row-group" style="margin-top:4px;">
           <button class="small primary" id="btnAddEmptyProv">+ Пустой шаблон</button>
           <select id="presetProvSelect" style="width:auto;">
             <option value="">⚡ Из пресета...</option>
@@ -63,7 +66,13 @@ function renderCard(p, idx) {
       </div>
       <textarea class="p-keys" data-idx="${idx}" rows="2" placeholder="API-ключи (через запятую или с новой строки)">${escapeHtml((p.apiKeys || []).join('\n'))}</textarea>
       <div class="row-group" style="justify-content:space-between;">
-        <button class="small btn-test-pool" data-idx="${idx}">🩺 Тест пула</button>
+        <div class="row-group">
+          <button class="small btn-test-pool" data-idx="${idx}">🩺 Тест пула</button>
+          <label class="row-group" style="font-size:12px;">
+            <input type="checkbox" class="p-proxy" data-idx="${idx}" ${p.useProxy ? 'checked' : ''} style="width:auto;" />
+            Через CORS-прокси
+          </label>
+        </div>
         <details style="font-size:12px;">
           <summary style="cursor:pointer; color:var(--text-muted);">Дополнительно</summary>
           <div style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">
@@ -84,12 +93,16 @@ function renderCard(p, idx) {
 }
 
 export function saveProvidersState(container) {
+  const proxyInp = container.querySelector('#inpCorsProxy');
+  if (proxyInp) Storage.state.corsProxy = proxyInp.value.trim();
+
   container.querySelectorAll('.p-title').forEach((el) => {
     const i = el.dataset.idx;
     const p = Storage.state.providers[i];
     if (!p) return;
     p.title = el.value.trim() || 'Провайдер';
     p.enabled = container.querySelector(`.p-enabled[data-idx="${i}"]`).checked;
+    p.useProxy = !!container.querySelector(`.p-proxy[data-idx="${i}"]`)?.checked;
     p.baseUrl = container.querySelector(`.p-url[data-idx="${i}"]`).value.trim();
     p.model = container.querySelector(`.p-model-val[data-idx="${i}"]`).value.trim();
     p.apiKeys = container.querySelector(`.p-keys[data-idx="${i}"]`).value.split(/[\n,]+/).map((k) => k.trim()).filter(Boolean);

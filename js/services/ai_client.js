@@ -1,6 +1,7 @@
 import { Storage } from '../core/storage.js';
 import { ProjectFS } from '../core/project_fs.js';
 import { KeyRotator } from './key_rotator.js';
+import { resolveEndpoint } from './proxy_helper.js';
 
 function buildSystemPrompt(roleKey) {
   const proj = ProjectFS.active();
@@ -35,10 +36,10 @@ export async function callAI(providerId, roleKey, history, onStatus) {
     { role: 'user', content: userPrompt }
   ];
 
-  const baseUrl = prov.baseUrl.replace(/\/+$/, '');
   const baseHeaders = parseHeaders(prov);
   const maxChunks = prov.autoContinue !== false ? 4 : 1;
   let fullReply = '';
+  let lastErrorDetail = '';
 
   for (let chunk = 0; chunk < maxChunks; chunk++) {
     let chunkData = null;
@@ -47,7 +48,7 @@ export async function callAI(providerId, roleKey, history, onStatus) {
     for (let i = 0; i < attempts; i++) {
       const { key, idx } = KeyRotator.next(prov);
       try {
-        const res = await fetch(`${baseUrl}/chat/completions`, {
+        const res = await fetch(resolveEndpoint(prov, '/chat/completions'), {
           method: 'POST',
           headers: { ...baseHeaders, Authorization: `Bearer ${key}` },
           body: JSON.stringify({
@@ -59,8 +60,10 @@ export async function callAI(providerId, roleKey, history, onStatus) {
         });
 
         if (!res.ok) {
+          const errText = await res.text().catch(() => '');
           KeyRotator.mark(prov.id, idx, res.status === 429 ? 'warn' : 'err');
-          if (onStatus) onStatus(`Ключ #${idx + 1} (${prov.title}) ошибка ${res.status}, переключаю...`);
+          lastErrorDetail = `HTTP ${res.status}: ${errText.slice(0, 140)}`;
+          if (onStatus) onStatus(`Ключ #${idx + 1}: ${lastErrorDetail}`);
           continue;
         }
 
@@ -69,12 +72,13 @@ export async function callAI(providerId, roleKey, history, onStatus) {
         break;
       } catch (err) {
         KeyRotator.mark(prov.id, idx, 'err');
-        if (onStatus) onStatus(`Сбой сети на ключе #${idx + 1}: ${err.message}`);
+        lastErrorDetail = `Сеть/CORS: ${err.message}`;
+        if (onStatus) onStatus(`Ключ #${idx + 1}: ${lastErrorDetail}`);
       }
     }
 
     if (!chunkData?.choices?.[0]) {
-      throw new Error(`Все ключи для "${prov.title}" недоступны или исчерпали лимит.`);
+      throw new Error(`Все ключи для "${prov.title}" недоступны. Причина: ${lastErrorDetail}`);
     }
 
     const choice = chunkData.choices[0];

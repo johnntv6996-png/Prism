@@ -1,6 +1,7 @@
 import { Storage } from '../core/storage.js';
 import { KeyRotator } from './key_rotator.js';
 import { parseHeaders } from './ai_client.js';
+import { resolveEndpoint } from './proxy_helper.js';
 
 export async function fetchModelsList(providerId) {
   const prov = Storage.state.providers.find((p) => p.id === providerId);
@@ -8,8 +9,7 @@ export async function fetchModelsList(providerId) {
   const apiKey = prov.apiKeys?.[0];
   if (!apiKey) throw new Error('Добавьте хотя бы один API-ключ для загрузки моделей.');
 
-  const baseUrl = prov.baseUrl.replace(/\/+$/, '');
-  const res = await fetch(`${baseUrl}/models`, {
+  const res = await fetch(resolveEndpoint(prov, '/models'), {
     headers: { ...parseHeaders(prov), Authorization: `Bearer ${apiKey}` }
   });
 
@@ -22,12 +22,11 @@ export async function fetchModelsList(providerId) {
 export async function pingProviderKeys(providerId, onStep) {
   const prov = Storage.state.providers.find((p) => p.id === providerId);
   if (!prov) return;
-  const baseUrl = prov.baseUrl.replace(/\/+$/, '');
   const baseHeaders = parseHeaders(prov);
 
   for (let i = 0; i < prov.apiKeys.length; i++) {
     try {
-      const res = await fetch(`${baseUrl}/chat/completions`, {
+      const res = await fetch(resolveEndpoint(prov, '/chat/completions'), {
         method: 'POST',
         headers: { ...baseHeaders, Authorization: `Bearer ${prov.apiKeys[i]}` },
         body: JSON.stringify({
