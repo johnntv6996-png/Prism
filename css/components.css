@@ -637,3 +637,190 @@
     transition: none !important;
   }
 }
+
+/* ===== СПИСОК ЧАТОВ ===== */
+.chat-group {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  padding: 10px 12px 4px;
+}
+
+.chat-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 13px;
+  gap: 6px;
+  transition: background 0.15s;
+  position: relative;
+}
+
+.chat-item:hover {
+  background: var(--bg-surface);
+  color: var(--text);
+}
+
+.chat-item.active {
+  background: var(--accent-soft);
+  color: var(--text);
+  font-weight: 500;
+}
+
+.chat-item-title {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.chat-act-btn,
+.chat-del-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  opacity: 0;
+  flex-shrink: 0;
+}
+
+.chat-item:hover .chat-act-btn,
+.chat-item:hover .chat-del-btn,
+.chat-item.active .chat-act-btn,
+.chat-item.active .chat-del-btn {
+  opacity: 1;
+}
+
+.chat-act-btn:hover {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.chat-del-btn:hover {
+  color: var(--danger);
+  background: rgba(239, 68, 68, 0.12);
+}
+
+.chat-del-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ===== COMPOSER (ФИКС КНОПКИ ОТПРАВИТЬ) ===== */
+.composer-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.composer-box .send-btn {
+  margin-left: auto;
+  flex-shrink: 0;
+  align-self: flex-end;
+}
+
+.composer-box textarea {
+  flex: 1;
+  min-width: 0;
+}
+
+/* ===== МОБИЛЬНАЯ АДАПТАЦИЯ СПИСКА ===== */
+@media (max-width: 768px) {
+  .chat-act-btn,
+  .chat-del-btn {
+    opacity: 1;
+  }
+}
+
+/* ===== ПРЕСЕТЫ (ФИКС ШИРИНЫ) ===== */
+.presets-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding: 0 2px;
+}
+
+.presets-row button {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+/* ===== ШАПКА (ФИКС СЕЛЕКТОВ) ===== */
+.main-header .select {
+  background-color: var(--bg-surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  height: 36px;
+  padding: 0 32px 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.main-header .select:hover,
+.main-header .select:focus {
+  border-color: var(--border-strong);
+  outline: none;
+}
+
+@media (max-width: 768px) {
+  .main-header .select {
+    height: 34px;
+    font-size: 12px;
+    padding: 0 28px 0 8px;
+  }
+}
+
+/* ===== СООБЩЕНИЯ (ФИКС ОТСТУПОВ) ===== */
+.messages-container:empty::before {
+  content: 'Чем могу помочь?';
+  font-size: 26px;
+  font-weight: 600;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-align: center;
+  margin: auto;
+}
+
+.messages-container:empty::after {
+  content: 'Выберите модель сверху и напишите сообщение';
+  color: var(--text-muted);
+  font-size: 13px;
+  text-align: center;
+  margin-top: -12px;
+}
+
+@media (max-width: 768px) {
+  .messages-container:empty::before {
+    font-size: 20px;
+  }
+  .messages-container:empty::after {
+    font-size: 12px;
+  }
+}
