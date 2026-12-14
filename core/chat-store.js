@@ -14,8 +14,12 @@ export const ChatStore = {
     } catch {
       this.chats = [];
     }
+    this.chats.forEach((c) => {
+      if (!c.files) c.files = {};
+    });
     if (!this.chats.length) this.create();
     else this.activeId = this.chats[0].id;
+    this.save();
   },
 
   save() {
@@ -32,7 +36,13 @@ export const ChatStore = {
 
   create() {
     const id = 'chat_' + Date.now();
-    this.chats.unshift({ id, title: 'Новый чат', messages: [], history: [] });
+    this.chats.unshift({
+      id,
+      title: 'Новый чат',
+      messages: [],
+      history: [],
+      files: {}
+    });
     this.activeId = id;
     this.save();
     return id;

@@ -16,66 +16,41 @@ import { ChatPage } from '/Prism/pages/chat.js';
 import { SettingsPage } from '/Prism/pages/settings.js';
 import { PreviewPage } from '/Prism/pages/preview.js';
 
-// ===== ИНИЦИАЛИЗАЦИЯ =====
-
 function init() {
-  // 1. Загружаем настройки
   Storage.init();
   ChatStore.init();
   ProjectFS.ensure(Storage.state.activeProject);
 
-  // 2. Тема
   applyTheme(getTheme());
   const themeLabel = $('themeLabel');
   if (themeLabel) themeLabel.textContent = THEME_LABEL[getTheme()];
 
-  // 3. Рендерим иконки
   renderIcons();
 
-  // 4. Инициализируем страницы
   ChatPage.init();
   SettingsPage.init();
   PreviewPage.init();
 
-  // 5. Привязываем глобальные события
   bindGlobalEvents();
 
-  // 6. Обновляем селекты
   updateTopSelectors();
 
-  // 7. Загружаем чат
   ChatPage.renderAll();
 
-  // 8. Рендерим сайдбар (список чатов)
   renderSidebar();
 
-  // 9. Сохраняем ссылку для preview.js
   window.__chatPage = ChatPage;
-
-  // 10. Флаг готовности
   window.__prismReady = true;
 
-  // 11. Если нет моделей — подсказка
   if (!Storage.state.models.length) {
     toast('Добавьте провайдера и загрузите модели в Настройках', 'info', 5000);
   }
 }
 
-// ===== СЕЛЕКТЫ В ШАПКЕ =====
-
 function updateTopSelectors() {
   const prevPrimary = $('primaryModel')?.value || '';
   const prevDev = $('devModel')?.value || '';
 
-  // Проекты
-  const projectSelect = $('projectSelect');
-  if (projectSelect) {
-    projectSelect.innerHTML = Object.keys(Storage.state.projects)
-      .map((p) => `<option value="${escapeHtml(p)}" ${p === Storage.state.activeProject ? 'selected' : ''}>${escapeHtml(p)}</option>`)
-      .join('');
-  }
-
-  // Модели
   const modelOpts = Storage.state.models.length
     ? Storage.state.models.map((m) => {
         const prov = Storage.state.providers.find(p => p.id === m.providerId);
@@ -91,15 +66,7 @@ function updateTopSelectors() {
   if (Storage.state.models.some(m => m.id === prevPrimary)) primaryModel.value = prevPrimary;
   if (Storage.state.models.some(m => m.id === prevDev)) devModel.value = prevDev;
   else if (Storage.state.models.length > 1 && devModel) devModel.selectedIndex = 1;
-
-  // Бейдж файлов
-  const files = ProjectFS.active().files;
-  const selCnt = Object.values(files).filter((f) => f.selected).length;
-  const filesBadge = $('filesBadge');
-  if (filesBadge) filesBadge.textContent = `${selCnt}/${Object.keys(files).length}`;
 }
-
-// ===== САЙДБАР =====
 
 function renderSidebar() {
   const listEl = $('chatList');
@@ -130,18 +97,16 @@ function renderSidebar() {
     html += `
       <div class="chat-item ${c.id === ChatStore.activeId ? 'active' : ''}" data-id="${c.id}">
         <span class="chat-item-title">${escapeHtml(c.title)}</span>
-        <button class="chat-act-btn chat-ren-btn" data-ren="${c.id}" title="Переименовать">✎</button>
-        <button class="chat-del-btn" data-del="${c.id}" data-icon="trash" title="Удалить"></button>
+        <button class="chat-more-btn" data-more="${c.id}" title="Действия">⋯</button>
       </div>`;
   });
 
   listEl.innerHTML = html || '<div class="chat-empty">Ничего не найдено</div>';
   renderIcons();
 
-  // Обработчики
   listEl.querySelectorAll('.chat-item').forEach((el) => {
     el.onclick = (e) => {
-      if (e.target.closest('.chat-del-btn') || e.target.closest('.chat-ren-btn')) return;
+      if (e.target.closest('.chat-more-btn')) return;
       ChatStore.activeId = el.dataset.id;
       renderSidebar();
       ChatPage.renderAll();
@@ -149,31 +114,69 @@ function renderSidebar() {
     };
   });
 
-  listEl.querySelectorAll('.chat-ren-btn').forEach((btn) => {
-    btn.onclick = async (e) => {
+  listEl.querySelectorAll('.chat-more-btn').forEach((btn) => {
+    btn.onclick = (e) => {
       e.stopPropagation();
-      const chat = ChatStore.chats.find((c) => c.id === btn.dataset.ren);
-      const name = await dialogPrompt('Новое название чата:', chat ? chat.title : '');
-      if (name) {
-        ChatStore.rename(btn.dataset.ren, name);
-        renderSidebar();
-      }
-    };
-  });
-
-  listEl.querySelectorAll('.chat-del-btn').forEach((btn) => {
-    btn.onclick = async (e) => {
-      e.stopPropagation();
-      const { dialogConfirm } = await import('/Prism/components/dialog.js');
-      if (!(await dialogConfirm('Удалить этот чат?', { danger: true, okText: 'Удалить' }))) return;
-      ChatStore.remove(btn.dataset.del);
-      renderSidebar();
-      ChatPage.renderAll();
+      const id = btn.dataset.more;
+      const rect = btn.getBoundingClientRect();
+      openChatPopup(id, rect);
     };
   });
 }
 
-// ===== САЙДБАР (ОТКРЫТЬ/ЗАКРЫТЬ) =====
+function openChatPopup(chatId, rect) {
+  const popup = document.getElementById('chatPopup');
+  if (!popup) return;
+
+  popup.dataset.chatId = chatId;
+  popup.classList.add('open');
+
+  const left = Math.min(rect.left, window.innerWidth - 180);
+  const top = rect.bottom + 4;
+  popup.style.left = left + 'px';
+  popup.style.top = top + 'px';
+
+  const close = () => {
+    popup.classList.remove('open');
+    document.removeEventListener('click', close, true);
+  };
+
+  setTimeout(() => {
+    document.addEventListener('click', close, true);
+  }, 10);
+
+  popup.onclick = async (e) => {
+    const action = e.target.dataset.action;
+    if (!action) return;
+
+    const chat = ChatStore.chats.find(c => c.id === chatId);
+    if (!chat) return;
+
+    popup.classList.remove('open');
+
+    if (action === 'rename') {
+      const name = await dialogPrompt('Новое название чата:', chat.title);
+      if (name) {
+        ChatStore.rename(chatId, name);
+        renderSidebar();
+      }
+    } else if (action === 'files') {
+      ChatStore.activeId = chatId;
+      renderSidebar();
+      ChatPage.renderAll();
+      import('/Prism/pages/files.js').then(({ renderFilesModal }) => {
+        renderFilesModal(updateTopSelectors);
+        openModal('filesModal');
+      });
+    } else if (action === 'delete') {
+      const { dialogConfirm } = await import('/Prism/components/dialog.js');
+      if (!(await dialogConfirm(`Удалить чат «${chat.title}»?`, { danger: true, okText: 'Удалить' }))) return;
+      ChatStore.remove(chatId);
+      renderSidebar();
+      ChatPage.renderAll();
+    }
+  };
+}
 
 function openSidebar() {
   $('sidebar')?.classList.add('open');
@@ -185,10 +188,7 @@ function closeSidebar() {
   $('sidebarBackdrop')?.classList.remove('open');
 }
 
-// ===== ГЛОБАЛЬНЫЕ СОБЫТИЯ =====
-
 function bindGlobalEvents() {
-  // Сайдбар
   const openBtn = $('btnOpenSidebar');
   if (openBtn) openBtn.onclick = openSidebar;
   const closeBtn = $('btnCloseSidebar');
@@ -196,7 +196,6 @@ function bindGlobalEvents() {
   const backdrop = $('sidebarBackdrop');
   if (backdrop) backdrop.onclick = closeSidebar;
 
-  // Новый чат
   const newChatBtn = $('btnNewChat');
   if (newChatBtn) {
     newChatBtn.onclick = () => {
@@ -207,11 +206,9 @@ function bindGlobalEvents() {
     };
   }
 
-  // Поиск по чатам
   const search = $('chatSearch');
   if (search) search.oninput = renderSidebar;
 
-  // Тема
   const themeBtn = $('btnTheme');
   if (themeBtn) {
     themeBtn.onclick = () => {
@@ -220,7 +217,6 @@ function bindGlobalEvents() {
     };
   }
 
-  // Режим (Solo / Команда / Консилиум)
   const modeSelect = $('modeSelect');
   if (modeSelect) {
     modeSelect.onchange = (e) => {
@@ -229,35 +225,6 @@ function bindGlobalEvents() {
     };
   }
 
-  // Смена проекта
-  const projectSelect = $('projectSelect');
-  if (projectSelect) {
-    projectSelect.onchange = (e) => {
-      Storage.state.activeProject = e.target.value;
-      ProjectFS.ensure(e.target.value);
-      Storage.save();
-      updateTopSelectors();
-      toast(`Проект: ${e.target.value}`);
-    };
-  }
-
-  // Новый проект
-  const newProjectBtn = $('btnNewProject');
-  if (newProjectBtn) {
-    newProjectBtn.onclick = async () => {
-      const name = await dialogPrompt('Имя новой папки проекта (латиницей):');
-      if (name && name.trim()) {
-        const clean = name.trim().replace(/[^a-zA-Z0-9_-]/g, '_');
-        Storage.state.activeProject = clean;
-        ProjectFS.ensure(clean);
-        Storage.save();
-        updateTopSelectors();
-        toast(`Создан проект: ${clean}`, 'success');
-      }
-    };
-  }
-
-  // Отправка сообщения
   const sendBtn = $('btnSend');
   if (sendBtn) {
     sendBtn.onclick = () => {
@@ -266,7 +233,6 @@ function bindGlobalEvents() {
     };
   }
 
-  // Enter в поле ввода
   const promptInput = $('promptInput');
   if (promptInput) {
     promptInput.onkeydown = (e) => {
@@ -281,7 +247,6 @@ function bindGlobalEvents() {
     };
   }
 
-  // Пресеты
   const presetsBar = $('presetsBar');
   if (presetsBar) {
     presetsBar.innerHTML = Storage.state.presets
@@ -300,7 +265,6 @@ function bindGlobalEvents() {
     };
   }
 
-  // Голосовой ввод
   const voiceBtn = $('btnVoice');
   if (voiceBtn) {
     voiceBtn.onclick = () => {
@@ -314,7 +278,6 @@ function bindGlobalEvents() {
     };
   }
 
-  // Файлы проекта
   const filesBtn = $('btnFiles');
   if (filesBtn) {
     filesBtn.onclick = () => {
@@ -328,10 +291,7 @@ function bindGlobalEvents() {
     };
   }
 
-  // Модалки — закрытие по крестику и Escape
   bindModalClose();
 }
-
-// ===== СТАРТ =====
 
 init();

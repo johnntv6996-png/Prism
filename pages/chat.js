@@ -3,7 +3,6 @@
 // ==========================================
 
 import { Storage } from '/Prism/core/storage.js';
-import { ProjectFS } from '/Prism/core/project-fs.js';
 import { ChatStore } from '/Prism/core/chat-store.js';
 import { callAI } from '/Prism/services/ai-client.js';
 import { pushWorkspaceAtomically } from '/Prism/services/github-sync.js';
@@ -45,9 +44,7 @@ export const ChatPage = {
     sendIconHtml = $('btnSend')?.innerHTML || '';
   },
 
-  isBusy() {
-    return busy;
-  },
+  isBusy() { return busy; },
 
   isNearBottom() {
     const el = $('chatArea');
@@ -160,7 +157,7 @@ export const ChatPage = {
           <div class="row-group">
             <button class="btn btn-sm btn-copy">Копировать</button>
             <button class="btn btn-sm btn-diff">Diff</button>
-            <button class="btn btn-sm btn-draft">В проект</button>
+            <button class="btn btn-sm btn-draft">В чат</button>
             <button class="btn btn-sm btn-success btn-approve">Утвердить</button>
           </div>
         </div>
@@ -182,14 +179,17 @@ export const ChatPage = {
       };
 
       fBox.querySelector('.btn-diff').onclick = () => {
-        const old = ProjectFS.active().files[f.path]?.content || '';
+        const old = ChatStore.active().files?.[f.path]?.content || '';
         $('diffBody').innerHTML = buildDiffHtml(old, f.content);
         openModal('diffModal');
       };
 
       fBox.querySelector('.btn-draft').onclick = () => {
-        ProjectFS.saveToProject(f.path, f.content, true);
-        toast(`Сохранено в исходники: ${f.path}`, 'success');
+        const chat = ChatStore.active();
+        if (!chat.files) chat.files = {};
+        chat.files[f.path] = { content: f.content, selected: true };
+        ChatStore.save();
+        toast(`Сохранено в файлы чата: ${f.path}`, 'success');
       };
 
       fBox.querySelector('.btn-approve').onclick = () =>
@@ -212,21 +212,13 @@ export const ChatPage = {
   },
 
   async approveFiles(list, modelTitle, label) {
-    list.forEach((f) => ProjectFS.approveToWorkspace(f.path, f.content, modelTitle));
-
-    const gh = Storage.state.github;
-    if (gh.autoPush && gh.token && gh.repo) {
-      try {
-        $('statusBar').textContent = '⏳ Авто-пуш на GitHub...';
-        const sha = await pushWorkspaceAtomically(`Approve ${label}`);
-        $('statusBar').textContent = `✅ Утверждено и отправлено [${sha}]`;
-        toast(`Отправлено на GitHub [${sha}]`, 'success');
-      } catch (e) {
-        toast(`Утверждено локально, но ошибка GitHub: ${e.message}`, 'error', 5000);
-      }
-    } else {
-      toast(`Утверждено: ${label}`, 'success');
-    }
+    const chat = ChatStore.active();
+    if (!chat.files) chat.files = {};
+    list.forEach((f) => {
+      chat.files[f.path] = { content: f.content, selected: true };
+    });
+    ChatStore.save();
+    toast(`Утверждено: ${label}`, 'success');
   },
 
   setBusy(state, text) {

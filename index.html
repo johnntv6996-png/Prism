@@ -15,13 +15,11 @@
   <link rel="icon" href="data:," />
   <link rel="manifest" href="./manifest.json" />
 
-  <!-- Стили -->
   <link rel="stylesheet" href="./css/variables.css" />
   <link rel="stylesheet" href="./css/reset.css" />
   <link rel="stylesheet" href="./css/layout.css" />
   <link rel="stylesheet" href="./css/components.css" />
 
-  <!-- Внешние библиотеки -->
   <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 </head>
 <body>
@@ -29,32 +27,32 @@
     <!-- ===== САЙДБАР ===== -->
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
     <aside class="sidebar" id="sidebar">
-      <div class="sidebar-top">
+      <!-- Шапка: имя приложения + крестик -->
+      <div class="sidebar-header">
+        <div class="sidebar-brand">Prism</div>
+        <button class="btn-icon mobile-only" id="btnCloseSidebar" data-icon="x" title="Закрыть"></button>
+      </div>
+
+      <!-- Поиск -->
+      <div class="sidebar-search">
+        <input type="search" id="chatSearch" placeholder="Поиск по чатам..." aria-label="Поиск по чатам" />
+      </div>
+
+      <!-- Список чатов (скроллится) -->
+      <div class="sidebar-content" id="chatList"></div>
+
+      <!-- Футер: новый чат, настройки, тема -->
+      <div class="sidebar-footer">
         <button class="btn btn-primary btn-block" id="btnNewChat">
           <span data-icon="plus"></span>
           <span>Новый чат</span>
         </button>
-        <button class="btn-icon mobile-only" id="btnCloseSidebar" data-icon="x" title="Закрыть"></button>
-      </div>
-
-      <div class="sidebar-content" id="chatList"></div>
-
-      <div class="sidebar-footer">
-        <button class="btn btn-ghost btn-block" id="btnFiles">
-          <span data-icon="folder"></span>
-          <span>Файлы проекта</span>
-          <span class="badge" id="filesBadge">0/0</span>
-        </button>
-        <button class="btn btn-ghost btn-block" id="btnPreview">
-          <span data-icon="play"></span>
-          <span>Предпросмотр</span>
-        </button>
-        <button class="btn btn-ghost btn-block" id="btnTheme">
-          <span id="themeLabel">🌓 Тема: авто</span>
-        </button>
         <button class="btn btn-ghost btn-block" id="btnSettings">
           <span data-icon="settings"></span>
           <span>Настройки</span>
+        </button>
+        <button class="btn btn-ghost btn-block" id="btnTheme">
+          <span id="themeLabel">🌓 Тема: авто</span>
         </button>
       </div>
     </aside>
@@ -73,8 +71,7 @@
           <select id="devModel" class="select" style="width:auto; min-width:140px; display:none;"></select>
         </div>
         <div class="header-right">
-          <select id="projectSelect" class="select" style="width:auto; min-width:120px;"></select>
-          <button class="btn-icon" id="btnNewProject" data-icon="folderPlus" title="Новый проект"></button>
+          <button class="btn-icon" id="btnFiles" data-icon="folder" title="Файлы чата"></button>
         </div>
       </header>
 
@@ -96,19 +93,18 @@
     </main>
   </div>
 
-  <!-- ===== МОДАЛКИ ===== -->
-  <!-- Модалка: Файлы проекта -->
+  <!-- Модалка: Файлы чата -->
   <div class="modal" id="filesModal">
     <div class="modal-content">
       <div class="modal-header">
-        <span>Файлы проекта</span>
+        <span>Файлы чата</span>
         <button class="btn-icon" data-close-modal data-icon="x"></button>
       </div>
       <div class="modal-body" id="filesModalBody"></div>
     </div>
   </div>
 
-  <!-- Модалка: Настройки (полноэкранная) -->
+  <!-- Модалка: Настройки -->
   <div class="modal modal-fullscreen" id="settingsModal">
     <div class="modal-content">
       <div class="modal-header">
@@ -153,10 +149,15 @@
     </div>
   </div>
 
-  <!-- Контейнер для тостов -->
+  <!-- Попап действий с чатом -->
+  <div class="chat-popup" id="chatPopup">
+    <button data-action="rename">✎ Переименовать</button>
+    <button data-action="files">📁 Файлы чата</button>
+    <button data-action="delete" class="danger">🗑 Удалить</button>
+  </div>
+
   <div class="toast-host" id="toastHost"></div>
 
-  <!-- Защита от «белого экрана» -->
   <script>
     (function () {
       function banner(text) {
@@ -179,7 +180,6 @@
     })();
   </script>
 
-  <!-- Точка входа -->
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

@@ -1,5 +1,5 @@
 /* ==========================================
-   КАРКАС ПРИЛОЖЕНИЯ (АДАПТИВНЫЙ)
+   КАРКАС ПРИЛОЖЕНИЯ
    ========================================== */
 
 .layout {
@@ -24,12 +24,45 @@
   transition: transform 0.3s var(--ease);
 }
 
-.sidebar-top {
-  padding: 14px;
+.sidebar-header {
+  padding: 16px 14px 10px;
   display: flex;
-  gap: 8px;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.sidebar-brand {
+  font-size: 18px;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  letter-spacing: 0.5px;
+}
+
+.sidebar-search {
+  padding: 0 14px 8px;
+  flex-shrink: 0;
+}
+
+.sidebar-search input {
+  width: 100%;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  color: var(--text);
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.sidebar-search input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .sidebar-content {
@@ -46,9 +79,19 @@
   border-top: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   flex-shrink: 0;
   padding-bottom: calc(10px + env(safe-area-inset-bottom));
+}
+
+.sidebar-footer .btn {
+  justify-content: flex-start;
+  height: 40px;
+}
+
+.sidebar-footer .btn-primary {
+  justify-content: center;
+  margin-bottom: 4px;
 }
 
 /* ===== ОСНОВНАЯ ЧАСТЬ ===== */
@@ -124,7 +167,6 @@
   overflow: hidden;
 }
 
-/* ===== СООБЩЕНИЯ ===== */
 .messages-container {
   flex: 1;
   overflow-y: auto;
@@ -134,7 +176,6 @@
   gap: 16px;
 }
 
-/* ===== ПОЛЕ ВВОДА ===== */
 .input-wrapper {
   width: 100%;
   max-width: var(--input-max-width);
@@ -207,29 +248,12 @@
     justify-content: flex-end;
   }
 
-  .header-left .select,
-  .header-right .select {
-    flex: 1 1 auto;
-    min-width: 0;
-    max-width: none;
-    font-size: 12px;
-    padding: 0 6px;
-  }
-
   .messages-container {
     padding: 12px;
   }
 
   .input-wrapper {
     padding: 6px 10px calc(10px + env(safe-area-inset-bottom));
-  }
-}
-
-/* Планшеты */
-@media (min-width: 769px) and (max-width: 1024px) {
-  .sidebar {
-    width: 240px;
-    min-width: 240px;
   }
 }
 

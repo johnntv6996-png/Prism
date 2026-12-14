@@ -1,9 +1,8 @@
 // ==========================================
-// СТРАНИЦА: ФАЙЛЫ ПРОЕКТА
+// СТРАНИЦА: ФАЙЛЫ ЧАТА
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ProjectFS } from '/Prism/core/project-fs.js';
+import { ChatStore } from '/Prism/core/chat-store.js';
 import { $, escapeHtml } from '/Prism/tools/dom.js';
 import { toast } from '/Prism/tools/toast.js';
 import { dialogConfirm } from '/Prism/components/dialog.js';
@@ -16,9 +15,9 @@ let filter = '';
 let editing = null;
 
 export function renderFilesModal(onUpdated) {
-  const pName = Storage.state.activeProject;
-  const proj = ProjectFS.active();
-  const work = Storage.state.workspace[pName] || {};
+  const chat = ChatStore.active();
+  if (!chat.files) chat.files = {};
+  const proj = { files: chat.files };
   filter = '';
   editing = null;
 
@@ -36,12 +35,8 @@ export function renderFilesModal(onUpdated) {
     <div class="files-summary" id="filesSummary" style="font-size:13px; color:var(--text-muted); padding:4px 2px;"></div>
     <div id="filesList" class="files-list" style="display:flex; flex-direction:column; gap:6px;"></div>
     <div class="drop-hint" style="border:1px dashed var(--border-strong); border-radius:var(--r-md); padding:10px; text-align:center; font-size:12px; color:var(--text-muted);">
-      Перетащите файлы сюда, чтобы добавить их в проект
+      Перетащите файлы сюда, чтобы добавить их в чат
     </div>
-    <h4 style="font-size:13px; color:var(--text-muted); font-weight:600; margin-top:4px;">Утвержденная рабочая папка (workspace/${escapeHtml(pName)}/)</h4>
-    <div id="filesWork"></div>
-    <h4 style="font-size:13px; color:var(--text-muted); font-weight:600; margin-top:4px;">Бэкапы по нейросетям (backups/)</h4>
-    <div id="filesBackups"></div>
   `;
 
   const list = $('filesList');
@@ -86,17 +81,6 @@ export function renderFilesModal(onUpdated) {
     }).join('');
   };
 
-  const renderExtra = () => {
-    const w = Object.keys(work);
-    $('filesWork').innerHTML = w.length
-      ? w.map((p) => `<span class="badge" style="display:inline-block; margin:2px;">✅ ${escapeHtml(p)}</span>`).join('')
-      : '<p class="muted">Нет утвержденных файлов.</p>';
-    const b = Object.entries(Storage.state.backups);
-    $('filesBackups').innerHTML = b.length
-      ? b.map(([m, l]) => `<div class="muted" style="font-size:12px;">📦 <b>${escapeHtml(m)}</b>: версий — ${l.length}</div>`).join('')
-      : '<p class="muted">Бэкапов пока нет.</p>';
-  };
-
   const addFiles = async (fileList) => {
     let added = 0;
     for (const file of fileList) {
@@ -104,17 +88,21 @@ export function renderFilesModal(onUpdated) {
         toast(`Пропущен (не текст или слишком большой): ${file.name}`, 'error');
         continue;
       }
-      ProjectFS.saveToProject(file.name, await file.text(), true);
+      if (!chat.files) chat.files = {};
+      chat.files[file.name] = { content: await file.text(), selected: true };
       added++;
     }
-    if (added) toast(`Добавлено файлов: ${added}`, 'success');
+    if (added) {
+      ChatStore.save();
+      toast(`Добавлено файлов: ${added}`, 'success');
+    }
     if (onUpdated) onUpdated();
     renderList();
   };
 
   const setAll = (val) => {
-    Object.values(proj.files).forEach((f) => (f.selected = val));
-    Storage.save();
+    Object.values(chat.files).forEach((f) => (f.selected = val));
+    ChatStore.save();
     if (onUpdated) onUpdated();
     renderList();
   };
@@ -136,8 +124,8 @@ export function renderFilesModal(onUpdated) {
   list.onchange = (e) => {
     const chk = e.target.closest('.chk-ctx');
     if (!chk) return;
-    proj.files[chk.dataset.path].selected = chk.checked;
-    Storage.save();
+    chat.files[chk.dataset.path].selected = chk.checked;
+    ChatStore.save();
     if (onUpdated) onUpdated();
     renderList();
   };
@@ -155,21 +143,20 @@ export function renderFilesModal(onUpdated) {
       renderList();
     } else if (save) {
       const path = save.dataset.path;
-      proj.files[path].content = list.querySelector('.file-edit-area').value;
-      Storage.save();
+      chat.files[path].content = list.querySelector('.file-edit-area').value;
+      ChatStore.save();
       editing = null;
       toast(`Сохранено: ${path}`, 'success');
       if (onUpdated) onUpdated();
       renderList();
     } else if (del) {
-      if (!(await dialogConfirm(`Удалить файл ${del.dataset.path} из проекта?`, { danger: true, okText: 'Удалить' }))) return;
-      delete proj.files[del.dataset.path];
-      Storage.save();
+      if (!(await dialogConfirm(`Удалить файл ${del.dataset.path} из чата?`, { danger: true, okText: 'Удалить' }))) return;
+      delete chat.files[del.dataset.path];
+      ChatStore.save();
       if (onUpdated) onUpdated();
       renderList();
     }
   };
 
   renderList();
-  renderExtra();
 }
