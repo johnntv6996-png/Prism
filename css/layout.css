@@ -1,23 +1,42 @@
 /* ==========================================
-   КАРКАС ПРИЛОЖЕНИЯ
+   КАРКАС ПРИЛОЖЕНИЯ (АДАПТИВНЫЙ)
    ========================================== */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg-main);
+  color: var(--text);
+  font-family: var(--font-main);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
 
 .layout {
   display: flex;
   height: 100dvh;
   width: 100%;
+  overflow: hidden;
   padding-top: env(safe-area-inset-top);
 }
 
 /* ===== САЙДБАР ===== */
 .sidebar {
-  width: var(--sidebar-width);
-  min-width: var(--sidebar-width);
+  width: 272px;
+  min-width: 272px;
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
   height: 100%;
+  flex-shrink: 0;
   z-index: 40;
   transition: transform 0.3s var(--ease);
 }
@@ -27,6 +46,7 @@
   display: flex;
   gap: 8px;
   align-items: center;
+  flex-shrink: 0;
 }
 
 .sidebar-content {
@@ -44,6 +64,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex-shrink: 0;
   padding-bottom: calc(10px + env(safe-area-inset-bottom));
 }
 
@@ -55,6 +76,7 @@
   flex-direction: column;
   height: 100%;
   background: var(--bg-main);
+  overflow: hidden;
 }
 
 .main-header {
@@ -81,7 +103,6 @@
   min-width: 0;
 }
 
-/* Статусная строка */
 .status-line {
   font-size: 11px;
   color: var(--text-muted);
@@ -111,13 +132,35 @@
   50% { opacity: 0.3; }
 }
 
-/* Контентная часть (чат, настройки и т.д.) */
 .main-content {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   position: relative;
+  overflow: hidden;
+}
+
+/* ===== СООБЩЕНИЯ ===== */
+.messages-container {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* ===== ПОЛЕ ВВОДА ===== */
+.input-wrapper {
+  width: 100%;
+  max-width: var(--input-max-width);
+  margin: 0 auto;
+  padding: 8px 16px calc(16px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 /* ===== МОБИЛЬНАЯ АДАПТАЦИЯ ===== */
@@ -148,6 +191,7 @@
     bottom: 0;
     transform: translateX(-100%);
     width: 290px;
+    min-width: 290px;
     box-shadow: 4px 0 24px rgba(0, 0, 0, 0.5);
     transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
@@ -166,7 +210,7 @@
     min-height: 52px;
     flex-wrap: wrap;
     padding: 6px 10px;
-    row-gap: 2px;
+    row-gap: 4px;
   }
 
   .header-left,
@@ -178,6 +222,31 @@
 
   .header-right {
     justify-content: flex-end;
+  }
+
+  .header-left .select,
+  .header-right .select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+    font-size: 12px;
+    padding: 0 6px;
+  }
+
+  .messages-container {
+    padding: 12px;
+  }
+
+  .input-wrapper {
+    padding: 6px 10px calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+/* Планшеты (от 769 до 1024) — сайдбар уже, но не скрыт */
+@media (min-width: 769px) and (max-width: 1024px) {
+  .sidebar {
+    width: 240px;
+    min-width: 240px;
   }
 }
 
@@ -200,50 +269,19 @@
   min-height: 0;
 }
 
-.gap-2 {
-  gap: 2px;
-}
+.gap-2 { gap: 2px; }
+.gap-4 { gap: 4px; }
+.gap-8 { gap: 8px; }
+.gap-12 { gap: 12px; }
 
-.gap-4 {
-  gap: 4px;
-}
+.p-4 { padding: 4px; }
+.p-8 { padding: 8px; }
+.p-16 { padding: 16px; }
 
-.gap-8 {
-  gap: 8px;
-}
+.mt-8 { margin-top: 8px; }
+.mt-12 { margin-top: 12px; }
 
-.gap-12 {
-  gap: 12px;
-}
+.w-full { width: 100%; }
 
-.p-4 {
-  padding: 4px;
-}
-
-.p-8 {
-  padding: 8px;
-}
-
-.p-16 {
-  padding: 16px;
-}
-
-.mt-8 {
-  margin-top: 8px;
-}
-
-.mt-12 {
-  margin-top: 12px;
-}
-
-.w-full {
-  width: 100%;
-}
-
-.text-muted {
-  color: var(--text-muted);
-}
-
-.text-center {
-  text-align: center;
-}
+.text-muted { color: var(--text-muted); }
+.text-center { text-align: center; }
