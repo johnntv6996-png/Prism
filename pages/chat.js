@@ -1,0 +1,352 @@
+// ==========================================
+// СТРАНИЦА: ЧАТ
+// ==========================================
+
+import { Storage } from '/Prism/core/storage.js';
+import { ProjectFS } from '/Prism/core/project-fs.js';
+import { ChatStore } from '/Prism/core/chat-store.js';
+import { callAI } from '/Prism/services/ai-client.js';
+import { pushWorkspaceAtomically } from '/Prism/services/github-sync.js';
+import { $, escapeHtml, copyToClipboard } from '/Prism/tools/dom.js';
+import { renderMarkdown } from '/Prism/tools/markdown.js';
+import { extractFiles, stripCodeBlocks } from '/Prism/tools/code-parser.js';
+import { buildDiffHtml } from '/Prism/tools/diff-engine.js';
+import { toast } from '/Prism/tools/toast.js';
+import { dialogConfirm } from '/Prism/components/dialog.js';
+import { openModal } from '/Prism/components/modal.js';
+
+const STOP_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+
+let busy = false;
+let controller = null;
+let sendIconHtml = '';
+
+export const ChatPage = {
+  init() {
+    const area = $('chatArea');
+    if (!area) return;
+
+    area.addEventListener('scroll', () => {
+      const btn = $('btnScrollDown');
+      if (btn) btn.style.display = this.isNearBottom() ? 'none' : 'flex';
+    });
+
+    area.addEventListener('click', async (e) => {
+      const b = e.target.closest('.md-copy');
+      if (!b) return;
+      const code = b.closest('.md-code').querySelector('code').textContent;
+      const ok = await copyToClipboard(code);
+      toast(ok ? 'Код скопирован' : 'Не удалось скопировать', ok ? 'success' : 'error');
+    });
+
+    const down = $('btnScrollDown');
+    if (down) down.onclick = () => this.scrollBottom();
+
+    sendIconHtml = $('btnSend')?.innerHTML || '';
+  },
+
+  isBusy() {
+    return busy;
+  },
+
+  isNearBottom() {
+    const el = $('chatArea');
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+  },
+
+  scrollBottom() {
+    const el = $('chatArea');
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    const btn = $('btnScrollDown');
+    if (btn) btn.style.display = 'none';
+  },
+
+  renderAll() {
+    const chat = ChatStore.active();
+    const area = $('chatArea');
+    if (!area) return;
+    area.innerHTML = '';
+    chat.messages.forEach((m) => this.append(m, true));
+    this.scrollBottom();
+  },
+
+  startLive(title, roleClass = 'developer') {
+    const stick = this.isNearBottom();
+    const card = document.createElement('div');
+    card.className = `msg ${roleClass} live`;
+    card.innerHTML = `
+      <div class="msg-header"><span>${escapeHtml(title)}</span><span>печатает…</span></div>
+      <div class="msg-body md"><span class="typing"><i></i><i></i><i></i></span></div>`;
+    $('chatArea').appendChild(card);
+    if (stick) this.scrollBottom();
+
+    const body = card.querySelector('.msg-body');
+    let pending = '';
+    let raf = 0;
+
+    return {
+      update(text) {
+        pending = text;
+        if (raf) return;
+        raf = requestAnimationFrame(() => {
+          raf = 0;
+          const keep = ChatPage.isNearBottom();
+          body.innerHTML = renderMarkdown(pending) + '<span class="caret"></span>';
+          if (keep) ChatPage.scrollBottom();
+        });
+      },
+      remove() {
+        if (raf) cancelAnimationFrame(raf);
+        card.remove();
+      }
+    };
+  },
+
+  append(msg, silent = false) {
+    const stick = this.isNearBottom();
+    const isUser = msg.roleClass === 'user';
+    const card = document.createElement('div');
+    card.className = `msg ${msg.roleClass}`;
+
+    const files = isUser ? [] : extractFiles(msg.text);
+    const cleanText = isUser ? msg.text : stripCodeBlocks(msg.text);
+
+    const bodyHtml = isUser
+      ? `<div class="msg-body plain">${escapeHtml(msg.text)}</div>`
+      : `<div class="msg-body md">${renderMarkdown(cleanText || (files.length ? 'Сгенерированы файлы:' : msg.text))}</div>`;
+
+    card.innerHTML = `
+      <div class="msg-header"><span>${escapeHtml(msg.title)}</span><span>${msg.time}</span></div>
+      ${bodyHtml}
+      <div class="msg-actions">
+        <button type="button" class="act btn-msg-copy">Копировать</button>
+        ${isUser ? '' : '<button type="button" class="act btn-retry">↻ Повторить</button>'}
+        <button type="button" class="act btn-msg-del">Удалить</button>
+      </div>
+    `;
+
+    card.querySelector('.btn-msg-copy').onclick = async () => {
+      const ok = await copyToClipboard(msg.text);
+      toast(ok ? 'Сообщение скопировано' : 'Не удалось скопировать', ok ? 'success' : 'error');
+    };
+
+    card.querySelector('.btn-msg-del').onclick = async () => {
+      if (!(await dialogConfirm('Удалить это сообщение?', { danger: true, okText: 'Удалить' }))) return;
+      ChatStore.removeMessage(msg);
+      this.renderAll();
+    };
+
+    const retry = card.querySelector('.btn-retry');
+    if (retry) {
+      retry.onclick = () => {
+        if (busy) { toast('Дождитесь окончания генерации'); return; }
+        const t = ChatStore.rewindToLastUser();
+        if (!t) return;
+        this.renderAll();
+        this.handleSend(t);
+      };
+      card.querySelectorAll('.btn-retry').forEach((b) => b.remove());
+    }
+
+    files.forEach((f) => {
+      const lines = f.content.split('\n').length;
+      const fBox = document.createElement('div');
+      fBox.className = 'file-card';
+      fBox.innerHTML = `
+        <div class="file-card-head">
+          <span>${escapeHtml(f.path)} <small class="muted">· ${lines} строк</small></span>
+          <div class="row-group">
+            <button class="btn btn-sm btn-copy">Копировать</button>
+            <button class="btn btn-sm btn-diff">Diff</button>
+            <button class="btn btn-sm btn-draft">В проект</button>
+            <button class="btn btn-sm btn-success btn-approve">Утвердить</button>
+          </div>
+        </div>
+        <pre>${escapeHtml(f.content)}</pre>
+        ${lines > 15 ? '<button type="button" class="file-expand">Показать всё</button>' : ''}
+      `;
+
+      const exp = fBox.querySelector('.file-expand');
+      if (exp) {
+        exp.onclick = () => {
+          const open = fBox.classList.toggle('expanded');
+          exp.textContent = open ? 'Свернуть' : 'Показать всё';
+        };
+      }
+
+      fBox.querySelector('.btn-copy').onclick = async () => {
+        const ok = await copyToClipboard(f.content);
+        toast(ok ? 'Код скопирован' : 'Не удалось скопировать', ok ? 'success' : 'error');
+      };
+
+      fBox.querySelector('.btn-diff').onclick = () => {
+        const old = ProjectFS.active().files[f.path]?.content || '';
+        $('diffBody').innerHTML = buildDiffHtml(old, f.content);
+        openModal('diffModal');
+      };
+
+      fBox.querySelector('.btn-draft').onclick = () => {
+        ProjectFS.saveToProject(f.path, f.content, true);
+        toast(`Сохранено в исходники: ${f.path}`, 'success');
+      };
+
+      fBox.querySelector('.btn-approve').onclick = () =>
+        this.approveFiles([f], msg.modelTitle || msg.title, f.path);
+
+      card.appendChild(fBox);
+    });
+
+    if (files.length > 1) {
+      const all = document.createElement('button');
+      all.type = 'button';
+      all.className = 'btn btn-sm btn-success approve-all';
+      all.textContent = `Утвердить все (${files.length})`;
+      all.onclick = () => this.approveFiles(files, msg.modelTitle || msg.title, `${files.length} файлов`);
+      card.appendChild(all);
+    }
+
+    $('chatArea').appendChild(card);
+    if (!silent && (stick || isUser)) this.scrollBottom();
+  },
+
+  async approveFiles(list, modelTitle, label) {
+    list.forEach((f) => ProjectFS.approveToWorkspace(f.path, f.content, modelTitle));
+
+    const gh = Storage.state.github;
+    if (gh.autoPush && gh.token && gh.repo) {
+      try {
+        $('statusBar').textContent = '⏳ Авто-пуш на GitHub...';
+        const sha = await pushWorkspaceAtomically(`Approve ${label}`);
+        $('statusBar').textContent = `✅ Утверждено и отправлено [${sha}]`;
+        toast(`Отправлено на GitHub [${sha}]`, 'success');
+      } catch (e) {
+        toast(`Утверждено локально, но ошибка GitHub: ${e.message}`, 'error', 5000);
+      }
+    } else {
+      toast(`Утверждено: ${label}`, 'success');
+    }
+  },
+
+  setBusy(state, text) {
+    busy = state;
+    const btn = $('btnSend');
+    if (!btn) return;
+    btn.innerHTML = state ? STOP_ICON : sendIconHtml;
+    btn.classList.toggle('stop', state);
+    btn.title = state ? 'Остановить генерацию' : 'Отправить';
+    if ($('statusBar')) {
+      $('statusBar').classList.toggle('busy', state);
+      if (text) $('statusBar').textContent = text;
+    }
+  },
+
+  async handleSend(override) {
+    if (busy) return;
+    const fromInput = typeof override !== 'string';
+    const text = (fromInput ? $('promptInput').value : override).trim();
+    if (!text) return;
+    if (fromInput) {
+      $('promptInput').value = '';
+      $('promptInput').style.height = 'auto';
+    }
+
+    const mode = $('modeSelect').value;
+    const userMsg = ChatStore.addMessage('user', 'Вы', text);
+    this.append(userMsg);
+    ChatStore.pushContext(`ПОЛЬЗОВАТЕЛЬ: ${text}`);
+
+    const statusEl = $('statusBar');
+    controller = new AbortController();
+    const signal = controller.signal;
+    let live = null;
+    let cur = null;
+    this.setBusy(true);
+
+    const run = async (modelId, role, title, roleClass, prefix) => {
+      cur = { roleClass, title, prefix };
+      live = this.startLive(title, roleClass);
+      try {
+        return await callAI(modelId, role, ChatStore.active().history, (s) => {
+          if (statusEl) statusEl.textContent = s;
+        }, {
+          onToken: (t) => live.update(t),
+          signal
+        });
+      } finally {
+        if (live) live.remove();
+        live = null;
+      }
+    };
+
+    const emit = (c, reply) => {
+      if (!c) return;
+      this.append(ChatStore.addMessage(c.roleClass, c.title, reply, '', ''));
+      ChatStore.pushContext(`${c.prefix}: ${reply}`);
+    };
+
+    try {
+      if (mode === 'solo') {
+        const mId = $('primaryModel').value;
+        const model = Storage.state.models.find(m => m.id === mId);
+        if (!model) throw new Error('Выберите модель в настройках.');
+        if (statusEl) statusEl.textContent = `⏳ ${model.name} печатает...`;
+        const reply = await run(mId, 'universal', model.name, 'developer', 'АССИСТЕНТ');
+        emit(cur, reply);
+      } else if (mode === 'chain') {
+        const archId = $('primaryModel').value;
+        const devId = $('devModel').value;
+        const archModel = Storage.state.models.find(m => m.id === archId);
+        const devModel = Storage.state.models.find(m => m.id === devId);
+        if (!archModel || !devModel) throw new Error('Выберите две модели для режима «Команда».');
+
+        if (statusEl) statusEl.textContent = `⏳ Архитектор (${archModel.name})...`;
+        const archReply = await run(archId, 'architect', `Архитектор: ${archModel.name}`, 'architect', 'АРХИТЕКТОР');
+        emit(cur, archReply);
+
+        if (statusEl) statusEl.textContent = `⏳ Разработчик (${devModel.name})...`;
+        const devReply = await run(devId, 'developer', `Разработчик: ${devModel.name}`, 'developer', 'РАЗРАБОТЧИК');
+        emit(cur, devReply);
+      } else if (mode === 'compare') {
+        const models = Storage.state.models;
+        if (!models.length) throw new Error('Добавьте модели в настройках.');
+        if (statusEl) statusEl.textContent = `⏳ Консилиум (${models.length} моделей)...`;
+        const group = 'g' + Date.now();
+
+        await Promise.all(
+          models.map(async (m) => {
+            try {
+              const ans = await callAI(m.id, 'universal', [`ЗАПРОС: ${text}`], null, { signal });
+              this.append(ChatStore.addMessage('developer', m.name, ans, m.name, group));
+            } catch (e) {
+              if (e.name === 'AbortError') return;
+              this.append(ChatStore.addMessage('error', m.name, `Ошибка: ${e.message}`, '', group));
+            }
+          })
+        );
+      }
+      this.setBusy(false, signal.aborted ? 'Остановлено' : 'Готов к работе');
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        if (err.partial && err.partial.trim() && cur) emit(cur, err.partial);
+        this.setBusy(false, 'Остановлено');
+        toast('Генерация остановлена');
+      } else {
+        this.setBusy(false, `Ошибка: ${err.message}`);
+        toast(err.message, 'error', 4500);
+        this.append(ChatStore.addMessage('error', 'Система', err.message));
+      }
+    } finally {
+      controller = null;
+    }
+  },
+	isBusy() {
+		return busy;
+	},
+  abort() {
+    if (controller) controller.abort();
+  }
+};
+
+window.__chatPage = ChatPage;

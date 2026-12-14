@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f1012" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="description" content="Модульный агрегатор нейросетей с поддержкой GitHub и офлайн-режима." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Prism" />
+
+  <title>Prism — AI Chat Aggregator</title>
+  <link rel="icon" href="data:," />
+  <link rel="manifest" href="/Prism/manifest.json" />
+
+  <!-- Стили -->
+  <link rel="stylesheet" href="/Prism/css/variables.css" />
+  <link rel="stylesheet" href="/Prism/css/reset.css" />
+  <link rel="stylesheet" href="/Prism/css/layout.css" />
+  <link rel="stylesheet" href="/Prism/css/components.css" />
+
+  <!-- Внешние библиотеки -->
+  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+  <div class="layout">
+    <!-- ===== САЙДБАР ===== -->
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-top">
+        <button class="btn btn-primary btn-block" id="btnNewChat">
+          <span data-icon="plus"></span>
+          <span>Новый чат</span>
+        </button>
+        <button class="btn-icon mobile-only" id="btnCloseSidebar" data-icon="x" title="Закрыть"></button>
+      </div>
+
+      <div class="sidebar-content" id="chatList"></div>
+
+      <div class="sidebar-footer">
+        <button class="btn btn-ghost btn-block" id="btnFiles">
+          <span data-icon="folder"></span>
+          <span>Файлы проекта</span>
+          <span class="badge" id="filesBadge">0/0</span>
+        </button>
+        <button class="btn btn-ghost btn-block" id="btnPreview">
+          <span data-icon="play"></span>
+          <span>Предпросмотр</span>
+        </button>
+        <button class="btn btn-ghost btn-block" id="btnTheme">
+          <span id="themeLabel">🌓 Тема: авто</span>
+        </button>
+        <button class="btn btn-ghost btn-block" id="btnSettings">
+          <span data-icon="settings"></span>
+          <span>Настройки</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- ===== ОСНОВНАЯ ЧАСТЬ ===== -->
+    <main class="main">
+      <header class="main-header">
+        <div class="header-left">
+          <button class="btn-icon mobile-only" id="btnOpenSidebar" data-icon="menu" title="Чаты"></button>
+          <select id="modeSelect" class="select" style="width:auto; min-width:100px;">
+            <option value="solo">Solo</option>
+            <option value="chain">Команда</option>
+            <option value="compare">Консилиум</option>
+          </select>
+          <select id="primaryModel" class="select" style="width:auto; min-width:140px;"></select>
+          <select id="devModel" class="select" style="width:auto; min-width:140px; display:none;"></select>
+        </div>
+        <div class="header-right">
+          <select id="projectSelect" class="select" style="width:auto; min-width:120px;"></select>
+          <button class="btn-icon" id="btnNewProject" data-icon="folderPlus" title="Новый проект"></button>
+        </div>
+      </header>
+
+      <div class="status-line" id="statusBar">Готов к работе</div>
+
+      <div class="main-content">
+        <div class="messages-container" id="chatArea"></div>
+        <button class="scroll-down" id="btnScrollDown" style="display:none;">↓</button>
+      </div>
+
+      <div class="input-wrapper">
+        <div class="presets-row" id="presetsBar"></div>
+        <div class="composer-box">
+          <button class="btn-icon btn-ghost" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
+          <textarea id="promptInput" rows="1" placeholder="Напишите сообщение... (Enter — отправить, Shift+Enter — перенос)"></textarea>
+          <button class="btn btn-primary" id="btnSend" data-icon="arrowUp" title="Отправить"></button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- ===== МОДАЛКИ ===== -->
+  <!-- Модалка: Файлы проекта -->
+  <div class="modal" id="filesModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <span>Файлы проекта</span>
+        <button class="btn-icon" data-close-modal data-icon="x"></button>
+      </div>
+      <div class="modal-body" id="filesModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Модалка: Настройки (полноэкранная) -->
+  <div class="modal modal-fullscreen" id="settingsModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <span>Настройки</span>
+        <button class="btn-icon" data-close-modal data-icon="x"></button>
+      </div>
+      <div class="tabs" id="settingsTabs"></div>
+      <div class="modal-body" id="settingsModalBody"></div>
+    </div>
+  </div>
+
+  <!-- Модалка: Предпросмотр -->
+  <div class="modal" id="previewModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <span>Live-предпросмотр</span>
+        <div class="flex gap-8">
+          <button class="btn btn-sm" id="btnToggleMobile">ПК / Смартфон</button>
+          <button class="btn-icon" data-close-modal data-icon="x"></button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div id="previewErrorBox" class="error-banner" style="display:none;">
+          <span id="previewErrorText"></span>
+          <button class="btn btn-sm btn-danger" id="btnFixError">Исправить через ИИ</button>
+        </div>
+        <iframe id="previewFrame" class="preview-frame" sandbox="allow-scripts allow-modals allow-forms allow-popups"></iframe>
+      </div>
+    </div>
+  </div>
+
+  <!-- Модалка: Diff -->
+  <div class="modal" id="diffModal">
+    <div class="modal-content">
+      <div class="modal-header">
+        <span>Сравнение изменений</span>
+        <button class="btn-icon" data-close-modal data-icon="x"></button>
+      </div>
+      <div class="modal-body">
+        <pre id="diffBody" style="font-size:12px; overflow-x:auto;"></pre>
+      </div>
+    </div>
+  </div>
+
+  <!-- Контейнер для тостов -->
+  <div class="toast-host" id="toastHost"></div>
+
+  <!-- Защита от «белого экрана» -->
+  <script>
+    (function () {
+      function banner(text) {
+        if (document.getElementById('bootError')) return;
+        var d = document.createElement('div');
+        d.id = 'bootError';
+        d.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#7f1d1d;color:#fff;padding:12px 14px;border-radius:10px;font:13px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+        d.textContent = text;
+        document.body.appendChild(d);
+      }
+      window.addEventListener('error', function (e) {
+        banner('Ошибка запуска: ' + (e.message || 'не удалось загрузить скрипт') + (e.filename ? ' (' + e.filename.split('/').slice(-2).join('/') + ')' : ''));
+      });
+      setTimeout(function () {
+        if (window.__prismReady) return;
+        banner(location.protocol === 'file:'
+          ? 'Откройте приложение через http(s) (GitHub Pages или локальный сервер): с file:// модули не загружаются.'
+          : 'Приложение не запустилось. Откройте консоль (F12) и проверьте, что все файлы проекта на месте.');
+      }, 3000);
+    })();
+  </script>
+
+  <!-- Точка входа -->
+  <script type="module" src="/Prism/js/app.js"></script>
+</body>
+</html> 
