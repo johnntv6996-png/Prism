@@ -103,4 +103,4 @@ export function renderMarkdown(src) {
     out.push(`<p>${buf.map(inline).join('<br>')}</p>`);
   }
   return out.join('');
-} 
+}

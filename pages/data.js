@@ -70,4 +70,4 @@ export function renderData() {
 
 export function bindData(container) {
   // Всё привязано при создании
-} 
+}

@@ -44,4 +44,4 @@ export function renderIcons(root = document) {
       el.removeAttribute('data-icon');
     }
   });
-} 
+}

@@ -140,4 +140,4 @@ export async function callAI(modelId, roleKey, history, onStatus, opts = {}) {
   }
 
   throw new Error(`Все ключи для "${prov.title}" недоступны. Причина: ${lastErrorDetail}`);
-} 
+}

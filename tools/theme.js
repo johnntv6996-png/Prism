@@ -34,4 +34,4 @@ export function cycleTheme() {
   localStorage.setItem(KEY, next);
   applyTheme(next);
   return next;
-} 
+}

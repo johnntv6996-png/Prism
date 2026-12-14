@@ -19,4 +19,4 @@ export function startVoiceInput(onText) {
     if (transcript && onText) onText(transcript);
   };
   rec.start();
-} 
+}

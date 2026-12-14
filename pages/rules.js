@@ -206,4 +206,4 @@ function openRulesModal(profileName) {
     close();
     refreshList();
   };
-} 
+}

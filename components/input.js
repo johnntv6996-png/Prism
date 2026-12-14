@@ -13,4 +13,4 @@ export function createInput({ type = 'text', value = '', placeholder = '', onCha
   if (onChange) input.addEventListener('input', (e) => onChange(e.target.value));
 
   return input;
-} 
+}

@@ -17,4 +17,4 @@ export function extractFiles(text) {
 
 export function stripCodeBlocks(text) {
   return text.replace(/### ФАЙЛ:[^\n]+\n```[\s\S]*?```/g, '').trim();
-} 
+}

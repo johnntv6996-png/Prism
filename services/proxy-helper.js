@@ -13,4 +13,4 @@ export function resolveEndpoint(provider, path) {
     return `${proxyUrl}/?url=${encodeURIComponent(targetUrl)}`;
   }
   return targetUrl;
-} 
+}

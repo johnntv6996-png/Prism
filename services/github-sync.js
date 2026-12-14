@@ -82,4 +82,4 @@ export async function pushWorkspaceAtomically(message = 'Update from Prism') {
   });
 
   return newCommit.sha.slice(0, 7);
-} 
+}

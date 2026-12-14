@@ -59,4 +59,4 @@ export function highlight(code, lang = '') {
     if (t.length === 0) re.lastIndex++;
   }
   return out + escapeHtml(code.slice(last));
-} 
+}

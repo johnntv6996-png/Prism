@@ -68,4 +68,4 @@ export function buildDiffHtml(oldText, newText) {
   });
   if (skipped) html += `<span class="diff-sep">⋯ ${skipped} неизменённых строк ⋯</span>`;
   return html;
-} 
+}

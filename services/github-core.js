@@ -54,4 +54,4 @@ export async function getRepoBranches(repo) {
   if (!repo) return [];
   const list = await ghRequest(`/repos/${repo}/branches?per_page=100`);
   return list.map((b) => b.name);
-} 
+}

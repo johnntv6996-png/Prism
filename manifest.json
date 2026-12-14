@@ -1,7 +1,7 @@
 {
   "name": "Prism — AI Chat Aggregator",
   "short_name": "Prism",
-  "start_url": "/Prism/index.html",
+  "start_url": "./index.html",
   "display": "standalone",
   "background_color": "#0f1012",
   "theme_color": "#0f1012",

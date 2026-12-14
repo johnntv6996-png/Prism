@@ -98,4 +98,4 @@ export const ChatStore = {
     }
     this.save();
   }
-}; 
+};

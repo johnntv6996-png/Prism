@@ -9,7 +9,7 @@ import { escapeHtml } from '/Prism/tools/dom.js';
 import { toast } from '/Prism/tools/toast.js';
 import { dialogPrompt, dialogConfirm } from '/Prism/components/dialog.js';
 import { createCard } from '/Prism/components/card.js';
-import { createButton, createIconButton } from '/Prism/components/button.js';
+import { createIconButton } from '/Prism/components/button.js';
 
 let ghCommits = [];
 
@@ -215,4 +215,4 @@ function openGithubModal() {
     close();
     refreshGithub();
   };
-} 
+}

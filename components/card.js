@@ -24,4 +24,4 @@ export function createCard({ title = '', subtitle = '', active = false, actions 
   if (onClick) card.addEventListener('click', onClick);
 
   return card;
-} 
+}
