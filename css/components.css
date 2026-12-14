@@ -1,5 +1,5 @@
 /* ==========================================
-   КОМПОНЕНТЫ
+   КОМПОНЕНТЫ (АДАПТИВНЫЕ)
    ========================================== */
 
 /* ===== КНОПКИ ===== */
@@ -17,6 +17,7 @@
   color: var(--text);
   cursor: pointer;
   transition: background 0.15s var(--ease), border-color 0.15s, transform 0.1s;
+  white-space: nowrap;
 }
 
 .btn:hover {
@@ -142,8 +143,6 @@
 
 .select {
   cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b909a' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 10px center;
@@ -172,6 +171,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
 }
 
 .card-info {
@@ -198,6 +198,7 @@
   display: flex;
   gap: 6px;
   margin-left: 10px;
+  flex-shrink: 0;
 }
 
 /* ===== БЕЙДЖИ ===== */
@@ -212,22 +213,11 @@
   color: var(--accent);
 }
 
-.badge-success {
-  background: rgba(16, 185, 129, 0.15);
-  color: var(--success);
-}
+.badge-success { background: rgba(16, 185, 129, 0.15); color: var(--success); }
+.badge-warning { background: rgba(245, 158, 11, 0.15); color: var(--warning); }
+.badge-danger { background: rgba(239, 68, 68, 0.15); color: var(--danger); }
 
-.badge-warning {
-  background: rgba(245, 158, 11, 0.15);
-  color: var(--warning);
-}
-
-.badge-danger {
-  background: rgba(239, 68, 68, 0.15);
-  color: var(--danger);
-}
-
-/* ===== ТОЧКИ СТАТУСА ===== */
+/* ===== ТОЧКИ ===== */
 .dot {
   width: 8px;
   height: 8px;
@@ -235,22 +225,10 @@
   display: inline-block;
 }
 
-.dot-ok {
-  background: var(--success);
-}
-
-.dot-warn {
-  background: var(--warning);
-}
-
-.dot-err {
-  background: var(--danger);
-}
-
-.dot-group {
-  display: inline-flex;
-  gap: 4px;
-}
+.dot-ok { background: var(--success); }
+.dot-warn { background: var(--warning); }
+.dot-err { background: var(--danger); }
+.dot-group { display: inline-flex; gap: 4px; }
 
 /* ===== МОДАЛКИ ===== */
 .modal {
@@ -270,9 +248,7 @@
   animation: fade 0.2s;
 }
 
-@keyframes fade {
-  from { opacity: 0; }
-}
+@keyframes fade { from { opacity: 0; } }
 
 .modal-content {
   background: var(--bg-main);
@@ -319,9 +295,9 @@
   justify-content: flex-end;
   gap: 8px;
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
-/* Полноэкранная модалка (для настроек) */
 .modal-fullscreen {
   padding: 0;
   align-items: stretch;
@@ -360,17 +336,9 @@
   animation: toast-in 0.25s var(--ease);
 }
 
-.toast-success {
-  border-left-color: var(--success);
-}
-
-.toast-error {
-  border-left-color: var(--danger);
-}
-
-.toast-info {
-  border-left-color: var(--accent);
-}
+.toast-success { border-left-color: var(--success); }
+.toast-error { border-left-color: var(--danger); }
+.toast-info { border-left-color: var(--accent); }
 
 .toast-out {
   opacity: 0;
@@ -382,7 +350,7 @@
   from { opacity: 0; transform: translateY(10px); }
 }
 
-/* ===== ФОРМА (группа полей) ===== */
+/* ===== ФОРМА ===== */
 .form-group {
   display: flex;
   flex-direction: column;
@@ -417,9 +385,7 @@
   flex-shrink: 0;
 }
 
-.tabs::-webkit-scrollbar {
-  display: none;
-}
+.tabs::-webkit-scrollbar { display: none; }
 
 .tab {
   flex: 1;
@@ -440,9 +406,7 @@
   border-bottom-color: var(--accent);
 }
 
-.tab:hover {
-  color: var(--text);
-}
+.tab:hover { color: var(--text); }
 
 /* ===== СПИСКИ ===== */
 .list {
@@ -459,12 +423,12 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   transition: border-color 0.2s;
+  flex-wrap: wrap;
 }
 
-.list-item:hover {
-  border-color: var(--border-strong);
-}
+.list-item:hover { border-color: var(--border-strong); }
 
 /* ===== ПУСТОЕ СОСТОЯНИЕ ===== */
 .empty-state {
@@ -472,6 +436,198 @@
   padding: 32px 16px;
   color: var(--text-muted);
   font-size: 13px;
+}
+
+/* ===== СООБЩЕНИЯ ЧАТА ===== */
+.msg {
+  width: 100%;
+  max-width: var(--messages-max-width);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 14px;
+  border-left: 2px solid var(--border);
+}
+
+.msg.architect { border-left-color: var(--warning); }
+.msg.developer { border-left-color: var(--accent); }
+.msg.error { border-left-color: var(--danger); }
+
+.msg.user {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  padding: 12px 16px;
+  border-radius: var(--r-lg) var(--r-lg) 4px var(--r-lg);
+  max-width: 680px;
+  align-self: flex-end;
+  margin-right: max(0px, calc((100% - 780px) / 2));
+}
+
+.msg-header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-weight: 500;
+  gap: 8px;
+}
+
+.msg-header span:first-child { color: var(--text); font-weight: 600; }
+.msg-body { line-height: 1.65; font-size: 14.5px; word-break: break-word; }
+.msg-body.plain { white-space: pre-wrap; }
+
+.msg-actions {
+  display: flex;
+  gap: 4px;
+  margin-top: 2px;
+  flex-wrap: wrap;
+}
+
+.msg-actions .act {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.msg-actions .act:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* ===== COMPOSER ===== */
+.composer-box {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  padding: 8px 10px;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15);
+}
+
+.composer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.composer-box textarea {
+  flex: 1;
+  background: transparent;
+  border: none;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 16px;
+  line-height: 1.45;
+  padding: 7px 4px;
+  min-height: 38px;
+  max-height: 180px;
+  resize: none;
+}
+
+.composer-box textarea:focus { outline: none; }
+
+.send-btn {
+  width: 38px;
+  height: 38px;
+  min-width: 38px;
+  border-radius: var(--r-md);
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: #fff;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.send-btn:hover { filter: brightness(1.12); }
+.send-btn svg { width: 18px; height: 18px; }
+
+/* ===== ПРЕСЕТЫ ===== */
+.presets-row {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.presets-row::-webkit-scrollbar { display: none; }
+
+.presets-row button {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.presets-row button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* ===== МОБИЛЬНАЯ АДАПТАЦИЯ ===== */
+@media (max-width: 768px) {
+  .btn { padding: 7px 12px; font-size: 13px; }
+  .btn-icon { width: 34px; height: 34px; min-width: 34px; }
+  .btn-icon svg { width: 16px; height: 16px; }
+  .btn-sm { padding: 5px 9px; font-size: 12px; }
+
+  .card { padding: 12px; }
+  .card-row { flex-direction: column; align-items: flex-start; }
+  .card-actions { margin-left: 0; margin-top: 8px; width: 100%; justify-content: flex-end; }
+  .card-title { white-space: normal; }
+
+  .modal { padding: 0; align-items: flex-end; }
+  .modal-content {
+    max-width: 100%;
+    max-height: 92dvh;
+    border-radius: 20px 20px 0 0;
+  }
+
+  .modal-header { padding: 14px 16px; }
+  .modal-body { padding: 14px 16px; }
+  .modal-footer { padding: 12px 16px; }
+
+  .toast-host {
+    right: 8px;
+    left: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+  .toast { max-width: none; }
+
+  .tabs { padding: 0 4px; }
+  .tab { padding: 10px 12px; font-size: 13px; }
+
+  .msg { padding-left: 10px; }
+  .msg.user { max-width: 92%; padding: 10px 14px; }
+
+  .composer-box { padding: 6px 8px; }
+  .composer-box textarea { font-size: 16px; min-height: 34px; }
+  .send-btn { width: 34px; height: 34px; min-width: 34px; }
+}
+
+/* Очень маленькие экраны */
+@media (max-width: 480px) {
+  .card-actions { flex-wrap: wrap; }
+  .msg-actions { font-size: 11px; }
+  .msg-body { font-size: 14px; }
+}
+
+/* Планшеты */
+@media (min-width: 769px) and (max-width: 1024px) {
+  .card-row { flex-wrap: wrap; }
+  .modal-content { max-width: 680px; }
 }
 
 /* ===== АНИМАЦИИ ===== */

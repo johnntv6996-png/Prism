@@ -96,24 +96,13 @@ textarea {
   background: transparent;
 }
 
-/* Убираем стрелки у number-инпутов */
-input[type="number"]::-webkit-outer-spin-button,
-input[type="number"]::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-
-input[type="number"] {
-  -moz-appearance: textfield;
-}
-
 /* Плейсхолдеры */
 ::placeholder {
   color: var(--text-muted);
   opacity: 1;
 }
 
-/* Убираем стандартный вид у details */
+/* details */
 details {
   cursor: pointer;
 }
@@ -126,7 +115,7 @@ summary::-webkit-details-marker {
   display: none;
 }
 
-/* Убираем стандартный вид у select */
+/* select */
 select {
   appearance: none;
   -webkit-appearance: none;
@@ -137,14 +126,31 @@ select {
   padding-right: 30px;
 }
 
-/* Убираем стандартные стили у fieldset */
+/* Убираем стрелки у number */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
 fieldset {
   border: none;
 }
 
-/* Убираем стандартные стили у hr */
 hr {
   border: none;
   border-top: 1px solid var(--border);
   margin: 1em 0;
+}
+
+/* Отключаем анимации для пользователей с prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation: none !important;
+    transition: none !important;
+  }
 }

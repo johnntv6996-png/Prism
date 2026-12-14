@@ -2,23 +2,6 @@
    КАРКАС ПРИЛОЖЕНИЯ (АДАПТИВНЫЙ)
    ========================================== */
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-html, body {
-  height: 100dvh;
-  width: 100%;
-  overflow: hidden;
-  background: var(--bg-main);
-  color: var(--text);
-  font-family: var(--font-main);
-  font-size: 14px;
-  -webkit-font-smoothing: antialiased;
-}
-
 .layout {
   display: flex;
   height: 100dvh;
@@ -29,8 +12,8 @@ html, body {
 
 /* ===== САЙДБАР ===== */
 .sidebar {
-  width: 272px;
-  min-width: 272px;
+  width: var(--sidebar-width);
+  min-width: var(--sidebar-width);
   background: var(--bg-sidebar);
   border-right: 1px solid var(--border);
   display: flex;
@@ -163,7 +146,7 @@ html, body {
   flex-shrink: 0;
 }
 
-/* ===== МОБИЛЬНАЯ АДАПТАЦИЯ ===== */
+/* ===== МОБИЛЬНЫЕ ===== */
 .mobile-only {
   display: none;
 }
@@ -190,8 +173,8 @@ html, body {
     left: 0;
     bottom: 0;
     transform: translateX(-100%);
-    width: 290px;
-    min-width: 290px;
+    width: var(--sidebar-width);
+    min-width: var(--sidebar-width);
     box-shadow: 4px 0 24px rgba(0, 0, 0, 0.5);
     transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
@@ -242,7 +225,7 @@ html, body {
   }
 }
 
-/* Планшеты (от 769 до 1024) — сайдбар уже, но не скрыт */
+/* Планшеты */
 @media (min-width: 769px) and (max-width: 1024px) {
   .sidebar {
     width: 240px;
@@ -251,37 +234,19 @@ html, body {
 }
 
 /* ===== УТИЛИТЫ ===== */
-.hidden {
-  display: none !important;
-}
-
-.flex {
-  display: flex;
-}
-
-.flex-col {
-  display: flex;
-  flex-direction: column;
-}
-
-.flex-1 {
-  flex: 1;
-  min-height: 0;
-}
-
+.hidden { display: none !important; }
+.flex { display: flex; }
+.flex-col { display: flex; flex-direction: column; }
+.flex-1 { flex: 1; min-height: 0; }
 .gap-2 { gap: 2px; }
 .gap-4 { gap: 4px; }
 .gap-8 { gap: 8px; }
 .gap-12 { gap: 12px; }
-
 .p-4 { padding: 4px; }
 .p-8 { padding: 8px; }
 .p-16 { padding: 16px; }
-
 .mt-8 { margin-top: 8px; }
 .mt-12 { margin-top: 12px; }
-
 .w-full { width: 100%; }
-
 .text-muted { color: var(--text-muted); }
 .text-center { text-align: center; }
