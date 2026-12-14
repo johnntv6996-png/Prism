@@ -341,9 +341,7 @@ export const ChatPage = {
       controller = null;
     }
   },
-	isBusy() {
-		return busy;
-	},
+
   abort() {
     if (controller) controller.abort();
   }

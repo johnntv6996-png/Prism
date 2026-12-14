@@ -3,7 +3,6 @@
 // ==========================================
 
 import { Storage } from '/Prism/core/storage.js';
-import { PROVIDER_PRESETS } from '/Prism/core/presets.js';
 import { KeyRotator } from '/Prism/services/key-rotator.js';
 import { fetchModelsList } from '/Prism/services/model-loader.js';
 import { escapeHtml } from '/Prism/tools/dom.js';
@@ -11,29 +10,56 @@ import { toast } from '/Prism/tools/toast.js';
 import { createCard } from '/Prism/components/card.js';
 import { createButton, createIconButton } from '/Prism/components/button.js';
 import { createInput } from '/Prism/components/input.js';
-import { createTextarea } from '/Prism/components/textarea.js';
-import { createSelect } from '/Prism/components/select.js';
-import { createFormGroup } from '/Prism/components/form-group.js';
-import { dialogConfirm } from '/Prism/components/dialog.js'; // создадим позже
+import { dialogConfirm } from '/Prism/components/dialog.js';
 
 export function renderProviders() {
   const container = document.createElement('div');
   container.className = 'providers-container';
 
-  const proxyGroup = createFormGroup({
-    label: 'CORS-прокси (Cloudflare Worker)',
-    input: createInput({
-      value: Storage.state.corsProxy || '',
-      placeholder: 'https://your-worker.workers.dev/?url=',
-      onChange: (v) => {
-        Storage.state.corsProxy = v.trim();
-        Storage.save();
-      }
-    }),
-    hint: 'Нужен для Z.ai и других API, которые блокируют запросы из браузера'
-  });
-  container.appendChild(proxyGroup);
+  // CORS-прокси с кнопкой сохранения
+  const proxyWrap = document.createElement('div');
+  proxyWrap.className = 'form-group';
 
+  const proxyLabel = document.createElement('label');
+  proxyLabel.className = 'form-label';
+  proxyLabel.textContent = 'CORS-прокси (Cloudflare Worker)';
+
+  const proxyRow = document.createElement('div');
+  proxyRow.style.display = 'flex';
+  proxyRow.style.gap = '8px';
+  proxyRow.style.alignItems = 'center';
+
+  const proxyInput = createInput({
+    value: Storage.state.corsProxy || '',
+    placeholder: 'https://your-worker.workers.dev/?url='
+  });
+  proxyInput.id = 'corsProxyInput';
+  proxyInput.style.flex = '1';
+
+  const proxySaveBtn = createButton({
+    text: 'Сохранить',
+    variant: 'primary',
+    size: 'sm',
+    onClick: () => {
+      Storage.state.corsProxy = proxyInput.value.trim();
+      Storage.save();
+      toast('CORS-прокси сохранён', 'success');
+    }
+  });
+
+  proxyRow.appendChild(proxyInput);
+  proxyRow.appendChild(proxySaveBtn);
+
+  const proxyHint = document.createElement('div');
+  proxyHint.className = 'form-hint';
+  proxyHint.textContent = 'Нужен для Z.ai и других API, которые блокируют запросы из браузера';
+
+  proxyWrap.appendChild(proxyLabel);
+  proxyWrap.appendChild(proxyRow);
+  proxyWrap.appendChild(proxyHint);
+  container.appendChild(proxyWrap);
+
+  // Список провайдеров
   const list = document.createElement('div');
   list.className = 'list';
   list.id = 'providersList';
@@ -43,6 +69,7 @@ export function renderProviders() {
   });
   container.appendChild(list);
 
+  // Кнопка «Добавить провайдера»
   const addBtn = createButton({
     text: '+ Добавить провайдера',
     variant: 'primary',
@@ -74,8 +101,8 @@ function renderProviderItem(p) {
         Storage.state.models = Storage.state.models.filter(m => m.providerId !== p.id);
         Storage.save();
         toast('Провайдер удален', 'success');
-        document.getElementById('settingsModalBody').innerHTML = '';
         const body = document.getElementById('settingsModalBody');
+        body.innerHTML = '';
         body.appendChild(renderProviders());
         bindProviders(body);
       }
@@ -206,7 +233,6 @@ function openProviderModal(provider) {
     if (isNew) {
       const newProv = { id: 'prov_' + Date.now(), title, baseUrl, apiKeys, enabled, useProxy, customHeaders: '' };
       Storage.state.providers.push(newProv);
-      // Сохраняем ID для добавления моделей
       p.id = newProv.id;
     } else {
       Object.assign(p, { title, baseUrl, apiKeys, enabled, useProxy });
@@ -220,4 +246,4 @@ function openProviderModal(provider) {
     body.appendChild(renderProviders());
     bindProviders(body);
   };
-} 
+}

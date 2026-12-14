@@ -319,7 +319,7 @@ function bindGlobalEvents() {
   if (filesBtn) {
     filesBtn.onclick = () => {
       closeSidebar();
-      import('/Prism/pages/files/files.js').then(({ renderFilesModal }) => {
+      import('/Prism/pages/files.js').then(({ renderFilesModal }) => {
         renderFilesModal(updateTopSelectors);
         openModal('filesModal');
       }).catch(() => {
