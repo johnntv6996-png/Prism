@@ -32,11 +32,8 @@ function init() {
   PreviewPage.init();
 
   bindGlobalEvents();
-
   updateTopSelectors();
-
   ChatPage.renderAll();
-
   renderSidebar();
 
   window.__chatPage = ChatPage;
@@ -181,11 +178,15 @@ function openChatPopup(chatId, rect) {
 function openSidebar() {
   $('sidebar')?.classList.add('open');
   $('sidebarBackdrop')?.classList.add('open');
+  const openBtn = $('btnOpenSidebar');
+  if (openBtn) openBtn.style.display = 'none';
 }
 
 function closeSidebar() {
   $('sidebar')?.classList.remove('open');
   $('sidebarBackdrop')?.classList.remove('open');
+  const openBtn = $('btnOpenSidebar');
+  if (openBtn) openBtn.style.display = '';
 }
 
 function bindGlobalEvents() {

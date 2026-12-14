@@ -43,6 +43,11 @@
   letter-spacing: 0.5px;
 }
 
+/* Крестик — только на мобильном */
+.sidebar-close-btn {
+  display: none;
+}
+
 .sidebar-search {
   padding: 0 14px 8px;
   flex-shrink: 0;
@@ -227,6 +232,11 @@
   .sidebar-backdrop.open {
     display: block;
     opacity: 1;
+  }
+
+  /* Крестик показываем только на мобильном */
+  .sidebar-close-btn {
+    display: inline-flex;
   }
 
   .main-header {
