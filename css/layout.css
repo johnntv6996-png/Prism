@@ -25,27 +25,24 @@
   transition: width 0.25s var(--ease), min-width 0.25s var(--ease), transform 0.3s var(--ease);
 }
 
-/* Свёрнутое состояние сайдбара на ПК */
-@media (min-width: 769px) {
-  .sidebar.collapsed {
-    width: 0;
-    min-width: 0;
-    border-right: none;
-  }
+.sidebar.collapsed {
+  width: 0;
+  min-width: 0;
+  border-right: none;
+}
 
-  /* Крестик виден всегда внутри открытого сайдбара */
-  .sidebar-close-btn {
-    display: inline-flex !important;
-  }
+/* Единая логика кнопок для любого размера экрана */
+.sidebar-close-btn {
+  display: inline-flex !important;
+}
 
-  /* Гамбургер на ПК появляется только когда сайдбар свёрнут */
-  #btnOpenSidebar {
-    display: none !important;
-  }
+#btnOpenSidebar {
+  display: none !important;
+}
 
-  .layout:has(.sidebar.collapsed) #btnOpenSidebar {
-    display: inline-flex !important;
-  }
+/* Показываем гамбургер, если сайдбар свёрнут на ПК */
+.layout:has(.sidebar.collapsed) #btnOpenSidebar {
+  display: inline-flex !important;
 }
 
 .sidebar-header {
@@ -112,6 +109,7 @@
 .sidebar-footer .btn {
   justify-content: flex-start;
   height: 40px;
+  white-space: nowrap;
 }
 
 .sidebar-footer .btn-primary {
@@ -231,10 +229,10 @@
     left: 0;
     bottom: 0;
     transform: translateX(-100%);
-    width: var(--sidebar-width);
-    min-width: var(--sidebar-width);
+    width: var(--sidebar-width) !important;
+    min-width: var(--sidebar-width) !important;
+    border-right: 1px solid var(--border) !important;
     box-shadow: 4px 0 24px rgba(0, 0, 0, 0.5);
-    transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   .sidebar.open {
@@ -252,14 +250,6 @@
 
   .layout:has(.sidebar.open) #btnOpenSidebar {
     display: none !important;
-  }
-
-  .sidebar-close-btn {
-    display: none !important;
-  }
-
-  .sidebar.open .sidebar-close-btn {
-    display: inline-flex !important;
   }
 
   .main-header {
