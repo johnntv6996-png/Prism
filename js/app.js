@@ -176,13 +176,25 @@ function openChatPopup(chatId, rect) {
 }
 
 function openSidebar() {
-  $('sidebar')?.classList.add('open');
-  $('sidebarBackdrop')?.classList.add('open');
+  const sb = $('sidebar');
+  if (!sb) return;
+  if (window.innerWidth <= 768) {
+    sb.classList.add('open');
+    $('sidebarBackdrop')?.classList.add('open');
+  } else {
+    sb.classList.remove('collapsed');
+  }
 }
 
 function closeSidebar() {
-  $('sidebar')?.classList.remove('open');
-  $('sidebarBackdrop')?.classList.remove('open');
+  const sb = $('sidebar');
+  if (!sb) return;
+  if (window.innerWidth <= 768) {
+    sb.classList.remove('open');
+    $('sidebarBackdrop')?.classList.remove('open');
+  } else {
+    sb.classList.add('collapsed');
+  }
 }
 
 function bindGlobalEvents() {

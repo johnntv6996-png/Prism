@@ -21,7 +21,31 @@
   height: 100%;
   flex-shrink: 0;
   z-index: 40;
-  transition: transform 0.3s var(--ease);
+  overflow: hidden;
+  transition: width 0.25s var(--ease), min-width 0.25s var(--ease), transform 0.3s var(--ease);
+}
+
+/* Свёрнутое состояние сайдбара на ПК */
+@media (min-width: 769px) {
+  .sidebar.collapsed {
+    width: 0;
+    min-width: 0;
+    border-right: none;
+  }
+
+  /* Крестик виден всегда внутри открытого сайдбара */
+  .sidebar-close-btn {
+    display: inline-flex !important;
+  }
+
+  /* Гамбургер на ПК появляется только когда сайдбар свёрнут */
+  #btnOpenSidebar {
+    display: none !important;
+  }
+
+  .layout:has(.sidebar.collapsed) #btnOpenSidebar {
+    display: inline-flex !important;
+  }
 }
 
 .sidebar-header {
@@ -41,14 +65,7 @@
   background-clip: text;
   color: transparent;
   letter-spacing: 0.5px;
-}
-
-/* На десктопе кнопки открытия и закрытия сайдбара жестко скрыты */
-#btnOpenSidebar,
-#btnCloseSidebar,
-.mobile-only,
-.sidebar-close-btn {
-  display: none !important;
+  white-space: nowrap;
 }
 
 .sidebar-search {
@@ -229,9 +246,7 @@
     opacity: 1;
   }
 
-  /* На мобильном показываем гамбургер, только когда сайдбар ЗАКРЫТ */
-  #btnOpenSidebar,
-  .mobile-only {
+  #btnOpenSidebar {
     display: inline-flex !important;
   }
 
@@ -239,8 +254,10 @@
     display: none !important;
   }
 
-  /* Крестик показываем только внутри открытого сайдбара */
-  .sidebar.open #btnCloseSidebar,
+  .sidebar-close-btn {
+    display: none !important;
+  }
+
   .sidebar.open .sidebar-close-btn {
     display: inline-flex !important;
   }
