@@ -15,7 +15,8 @@ function refreshRulesTab() {
   if (!body) return;
   body.innerHTML = '';
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; gap:12px;';
+  wrap.className = 'settings-wrap';
+  wrap.style.cssText = 'width:100%; max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:12px;';
   wrap.appendChild(renderRules());
   bindRules(wrap);
   body.appendChild(wrap);
@@ -31,7 +32,7 @@ function renderPresetsBar() {
 
 export function renderRules() {
   const container = document.createElement('div');
-  container.style.cssText = 'display:flex; flex-direction:column; gap:14px;';
+  container.style.cssText = 'display:flex; flex-direction:column; gap:14px; width:100%;';
 
   const activeProf = ProjectFS.active().ruleProfile;
   const list = document.createElement('div');
@@ -106,35 +107,41 @@ export function renderRules() {
   container.appendChild(addBtn);
 
   // Редактор быстрых пресетов
+  const presets = Storage.state.presets || [];
   const presetsCard = document.createElement('div');
   presetsCard.className = 'card';
   presetsCard.innerHTML = `
-    <div class="row-group" style="justify-content:space-between; margin-bottom:10px;">
-      <span style="font-weight:600; font-size:14px;">Быстрые пресеты (над полем ввода)</span>
+    <div class="row-group" style="justify-content:space-between; ${presets.length ? 'margin-bottom:10px;' : ''}">
+      <div>
+        <div style="font-weight:600; font-size:14px;">Быстрые пресеты</div>
+        <div class="card-sub">${presets.length ? 'Кнопки быстрого ввода над полем сообщения' : 'Нет добавленных пресетов'}</div>
+      </div>
       <button type="button" class="btn btn-sm btn-primary" id="btnAddPreset">+ Пресет</button>
     </div>
-    <div class="list" id="presetsEditorList"></div>
+    ${presets.length ? '<div class="list" id="presetsEditorList"></div>' : ''}
   `;
 
   const pList = presetsCard.querySelector('#presetsEditorList');
-  Storage.state.presets.forEach((pr, idx) => {
-    const item = document.createElement('div');
-    item.className = 'list-item';
-    item.innerHTML = `
-      <div style="min-width:0; flex:1;">
-        <div style="font-weight:600; font-size:13px;">${escapeHtml(pr.label)}</div>
-        <div class="text-muted" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pr.text)}</div>
-      </div>
-      <button type="button" class="btn btn-sm btn-danger" data-del="${idx}">✕</button>
-    `;
-    item.querySelector('[data-del]').onclick = () => {
-      Storage.state.presets.splice(idx, 1);
-      Storage.save();
-      renderPresetsBar();
-      refreshRulesTab();
-    };
-    pList.appendChild(item);
-  });
+  if (pList) {
+    presets.forEach((pr, idx) => {
+      const item = document.createElement('div');
+      item.className = 'list-item';
+      item.innerHTML = `
+        <div style="min-width:0; flex:1;">
+          <div style="font-weight:600; font-size:13px;">${escapeHtml(pr.label)}</div>
+          <div class="text-muted" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pr.text)}</div>
+        </div>
+        <button type="button" class="btn btn-sm btn-danger" data-del="${idx}">✕</button>
+      `;
+      item.querySelector('[data-del]').onclick = () => {
+        Storage.state.presets.splice(idx, 1);
+        Storage.save();
+        renderPresetsBar();
+        refreshRulesTab();
+      };
+      pList.appendChild(item);
+    });
+  }
 
   presetsCard.querySelector('#btnAddPreset').onclick = async () => {
     const label = await dialogPrompt('Короткое название кнопки (например: ⚡ Оптимизировать):');

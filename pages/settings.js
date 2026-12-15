@@ -21,6 +21,16 @@ export const SettingsPage = {
     btn.onclick = () => {
       this.open();
     };
+
+    const modal = $('settingsModal');
+    if (modal) {
+      const closeBtn = modal.querySelector('[data-close-modal]');
+      if (closeBtn) {
+        closeBtn.addEventListener('click', () => {
+          if (window.__updateTopSelectors) window.__updateTopSelectors();
+        });
+      }
+    }
   },
 
   open() {
@@ -32,6 +42,7 @@ export const SettingsPage = {
     if (!tabsContainer) return;
 
     tabsContainer.innerHTML = '';
+    tabsContainer.style.justifyContent = 'center';
 
     const tabs = createTabs({
       tabs: TABS,
@@ -41,6 +52,8 @@ export const SettingsPage = {
         this.renderTab();
       }
     });
+    tabs.style.maxWidth = '760px';
+    tabs.style.width = '100%';
     tabsContainer.appendChild(tabs);
 
     this.renderTab();
@@ -52,18 +65,24 @@ export const SettingsPage = {
     if (!body) return;
     body.innerHTML = '';
 
+    const wrap = document.createElement('div');
+    wrap.className = 'settings-wrap';
+    wrap.style.cssText = 'width:100%; max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:12px;';
+
     if (activeTab === 0) {
-      body.appendChild(renderProviders());
-      bindProviders(body);
+      wrap.appendChild(renderProviders());
+      bindProviders(wrap);
     } else if (activeTab === 1) {
-      body.appendChild(renderRules());
-      bindRules(body);
+      wrap.appendChild(renderRules());
+      bindRules(wrap);
     } else if (activeTab === 2) {
-      body.appendChild(renderGithub());
-      bindGithub(body);
+      wrap.appendChild(renderGithub());
+      bindGithub(wrap);
     } else if (activeTab === 3) {
-      body.appendChild(renderData());
-      bindData(body);
+      wrap.appendChild(renderData());
+      bindData(wrap);
     }
+
+    body.appendChild(wrap);
   }
 };

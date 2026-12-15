@@ -19,7 +19,8 @@ function refreshGithubTab() {
   if (!body) return;
   body.innerHTML = '';
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; gap:12px;';
+  wrap.className = 'settings-wrap';
+  wrap.style.cssText = 'width:100%; max-width:760px; margin:0 auto; display:flex; flex-direction:column; gap:12px;';
   wrap.appendChild(renderGithub());
   bindGithub(wrap);
   body.appendChild(wrap);
@@ -27,7 +28,7 @@ function refreshGithubTab() {
 
 export function renderGithub() {
   const container = document.createElement('div');
-  container.style.cssText = 'display:flex; flex-direction:column; gap:12px;';
+  container.style.cssText = 'display:flex; flex-direction:column; gap:12px; width:100%;';
 
   const gh = Storage.state.github;
   const isConnected = !!gh.token;
@@ -172,6 +173,7 @@ export function bindGithub(container) {
     };
   });
 }
+
 function openGithubModal() {
   const gh = Storage.state.github;
 
@@ -283,3 +285,4 @@ function openGithubModal() {
     refreshGithubTab();
   };
 }
+
