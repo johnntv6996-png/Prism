@@ -63,7 +63,7 @@ async function readStream(res, onDelta) {
       const data = line.slice(5).trim();
       if (!data || data === '[DONE]') continue;
       try {
-        const ch = JSON.parse(data).choices?.[0];
+        const ch = JSON.parse(data).choices?.at(0);
         const d = ch?.delta?.content || ch?.message?.content || '';
         if (d) { text += d; onDelta(text); }
         if (ch?.finish_reason) finish = ch.finish_reason;
@@ -107,32 +107,43 @@ export async function callAI(modelId, roleKey, history, onStatus, opts = {}) {
           model: model.name,
           messages,
           temperature: 0.3,
-          max_tokens: 8192,
           ...(onToken ? { stream: true } : {})
         })
       });
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
+        let cleanErr = errText.slice(0, 180);
+        try {
+          const parsed = JSON.parse(errText);
+          cleanErr = parsed.error?.message || parsed.message || cleanErr;
+        } catch {}
+
+        if (res.status === 400) {
+          throw new Error(`Ошибка параметров (400): ${cleanErr}`);
+        }
+
         KeyRotator.mark(prov.id, idx, res.status === 429 ? 'warn' : 'err');
-        lastErrorDetail = `HTTP ${res.status}: ${errText.slice(0, 140)}`;
+        lastErrorDetail = `HTTP ${res.status}: ${cleanErr}`;
         if (onStatus) onStatus(`Ключ #${idx + 1}: ${lastErrorDetail}`);
-        if (res.status === 429) await sleep(Math.min(400 * (i + 1), 2000));
+        if (res.status === 429) await sleep(Math.min(1200 * (i + 1), 4000));
         continue;
       }
 
+      KeyRotator.mark(prov.id, idx, 'ok');
       const ctype = res.headers.get('content-type') || '';
       if (onToken && res.body && ctype.includes('text/event-stream')) {
         const r = await readStream(res, (t) => { fullReply = t; onToken(t); });
         return r.text;
       } else {
         const data = await res.json();
-        const choice = data?.choices?.[0];
+        const choice = data?.choices?.at(0);
         if (!choice) throw new Error('Пустой ответ от модели');
         return choice.message?.content || '';
       }
     } catch (err) {
       if (err.name === 'AbortError' || signal?.aborted) throw abortError(fullReply);
+      if (err.message.startsWith('Ошибка параметров (400)')) throw err;
       KeyRotator.mark(prov.id, idx, 'err');
       lastErrorDetail = err.message;
       if (onStatus) onStatus(`Ключ #${idx + 1}: ${lastErrorDetail}`);
