@@ -35,6 +35,7 @@ function init() {
   renderSidebar();
 
   window.__chatPage = ChatPage;
+  window.__updateTopSelectors = updateTopSelectors;
   window.__prismReady = true;
 
   if (!Storage.state.models.length) {

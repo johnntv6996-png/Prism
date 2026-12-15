@@ -1,5 +1,5 @@
 // ==========================================
-// ВКЛАДКА: ПРАВИЛА
+// ВКЛАДКА: ПРАВИЛА И ПРЕСЕТЫ
 // ==========================================
 
 import { Storage } from '../core/storage.js';
@@ -10,26 +10,58 @@ import { dialogPrompt, dialogConfirm } from '../components/dialog.js';
 import { createButton, createIconButton } from '../components/button.js';
 import { createCard } from '../components/card.js';
 
+function refreshRulesTab() {
+  const body = document.getElementById('settingsModalBody');
+  if (!body) return;
+  body.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'width:100%; max-width:720px; margin:0 auto; display:flex; flex-direction:column; gap:12px;';
+  wrap.appendChild(renderRules());
+  bindRules(wrap);
+  body.appendChild(wrap);
+}
+
+function renderPresetsBar() {
+  const bar = document.getElementById('presetsBar');
+  if (!bar) return;
+  bar.innerHTML = Storage.state.presets
+    .map((p, i) => `<button data-preset="${i}">${escapeHtml(p.label)}</button>`)
+    .join('');
+}
+
 export function renderRules() {
   const container = document.createElement('div');
-  container.className = 'rules-container';
+  container.style.cssText = 'display:flex; flex-direction:column; gap:14px;';
 
   const activeProf = ProjectFS.active().ruleProfile;
   const list = document.createElement('div');
   list.className = 'list';
-  list.id = 'rulesList';
 
   Object.keys(Storage.state.ruleProfiles).forEach(name => {
     const isActive = name === activeProf;
-    const actions = [
+    const actions = [];
+
+    if (!isActive) {
+      actions.push(createIconButton({
+        icon: 'check',
+        title: 'Сделать активным',
+        onClick: () => {
+          ProjectFS.active().ruleProfile = name;
+          Storage.save();
+          toast(`Активный профиль: ${name}`, 'success');
+          refreshRulesTab();
+        }
+      }));
+    }
+
+    actions.push(
       createIconButton({ icon: 'edit', title: 'Редактировать', onClick: () => openRulesModal(name) }),
       createIconButton({
         icon: 'trash',
         title: 'Удалить',
         onClick: async () => {
           if (Object.keys(Storage.state.ruleProfiles).length <= 1) {
-            toast('Нельзя удалить последний профиль', 'error');
-            return;
+            return toast('Нельзя удалить последний профиль', 'error');
           }
           if (!(await dialogConfirm(`Удалить профиль «${name}»?`, { danger: true, okText: 'Удалить' }))) return;
           delete Storage.state.ruleProfiles[name];
@@ -37,11 +69,11 @@ export function renderRules() {
             ProjectFS.active().ruleProfile = Object.keys(Storage.state.ruleProfiles)[0];
           }
           Storage.save();
-          refreshList(container);
+          refreshRulesTab();
           toast('Профиль удален', 'success');
         }
       })
-    ];
+    );
 
     list.appendChild(createCard({
       title: name + (isActive ? ' (активен)' : ''),
@@ -54,42 +86,75 @@ export function renderRules() {
   container.appendChild(list);
 
   const addBtn = createButton({
-    text: '+ Добавить профиль',
+    text: '+ Добавить профиль правил',
     variant: 'primary',
     onClick: async () => {
       const name = await dialogPrompt('Название нового профиля правил:');
       if (name && name.trim()) {
         const clean = name.trim();
         if (Storage.state.ruleProfiles[clean]) {
-          toast('Профиль с таким именем уже существует', 'error');
-          return;
+          return toast('Профиль с таким именем уже существует', 'error');
         }
         Storage.state.ruleProfiles[clean] = [{ text: 'Выполняй задачу строго по ТЗ.', enabled: true }];
         Storage.save();
-        refreshList(container);
+        refreshRulesTab();
         toast(`Профиль «${clean}» создан`, 'success');
       }
     }
   });
-  addBtn.style.marginTop = '12px';
   addBtn.style.width = '100%';
   container.appendChild(addBtn);
 
+  // Редактор быстрых пресетов
+  const presetsCard = document.createElement('div');
+  presetsCard.className = 'card';
+  presetsCard.innerHTML = `
+    <div class="row-group" style="justify-content:space-between; margin-bottom:10px;">
+      <span style="font-weight:600; font-size:14px;">Быстрые пресеты (над полем ввода)</span>
+      <button type="button" class="btn btn-sm btn-primary" id="btnAddPreset">+ Пресет</button>
+    </div>
+    <div class="list" id="presetsEditorList"></div>
+  `;
+
+  const pList = presetsCard.querySelector('#presetsEditorList');
+  Storage.state.presets.forEach((pr, idx) => {
+    const item = document.createElement('div');
+    item.className = 'list-item';
+    item.innerHTML = `
+      <div style="min-width:0; flex:1;">
+        <div style="font-weight:600; font-size:13px;">${escapeHtml(pr.label)}</div>
+        <div class="text-muted" style="font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(pr.text)}</div>
+      </div>
+      <button type="button" class="btn btn-sm btn-danger" data-del="${idx}">✕</button>
+    `;
+    item.querySelector('[data-del]').onclick = () => {
+      Storage.state.presets.splice(idx, 1);
+      Storage.save();
+      renderPresetsBar();
+      refreshRulesTab();
+    };
+    pList.appendChild(item);
+  });
+
+  presetsCard.querySelector('#btnAddPreset').onclick = async () => {
+    const label = await dialogPrompt('Короткое название кнопки (например: ⚡ Оптимизировать):');
+    if (!label || !label.trim()) return;
+    const text = await dialogPrompt('Текст запроса при нажатии:');
+    if (!text || !text.trim()) return;
+    Storage.state.presets.push({ label: label.trim(), text: text.trim() });
+    Storage.save();
+    renderPresetsBar();
+    refreshRulesTab();
+    toast('Пресет добавлен', 'success');
+  };
+
+  container.appendChild(presetsCard);
   return container;
 }
 
-function refreshList(container) {
-  const body = document.getElementById('settingsModalBody');
-  if (!body) return;
-  body.innerHTML = '';
-  body.appendChild(renderRules());
-  bindRules(body);
-}
-
 export function bindRules(container) {}
-
 function openRulesModal(profileName) {
-  const rules = Storage.state.ruleProfiles[profileName] || [];
+  const rules = structuredClone(Storage.state.ruleProfiles[profileName] || []);
   const isActive = ProjectFS.active().ruleProfile === profileName;
 
   const overlay = document.createElement('div');
@@ -109,10 +174,10 @@ function openRulesModal(profileName) {
         <div class="form-group">
           <label class="form-label">Правила проекта</label>
           <div id="rulesListContainer" class="list"></div>
-          <button class="btn btn-sm" id="btnAddRuleInForm" style="margin-top:6px;">+ Добавить правило</button>
+          <button type="button" class="btn btn-sm" id="btnAddRuleInForm" style="margin-top:6px;">+ Добавить правило</button>
         </div>
         <details>
-          <summary class="text-muted" style="cursor:pointer;font-size:12px;">Системные роли</summary>
+          <summary class="text-muted" style="cursor:pointer; font-size:12px;">Системные роли ИИ</summary>
           <div class="form-group" style="margin-top:8px;">
             <label class="form-label">Архитектор:</label>
             <textarea class="textarea" id="roleArch" rows="3">${escapeHtml(Storage.state.roles.architect)}</textarea>
@@ -124,9 +189,9 @@ function openRulesModal(profileName) {
         </details>
       </div>
       <div class="modal-footer">
-        ${!isActive ? `<button class="btn" id="btnSetActive">Сделать активным</button>` : ''}
-        <button class="btn" id="btnCancel">Отмена</button>
-        <button class="btn btn-primary" id="btnSave">Сохранить</button>
+        ${!isActive ? `<button type="button" class="btn" id="btnSetActive">Сделать активным</button>` : ''}
+        <button type="button" class="btn" id="btnCancel">Отмена</button>
+        <button type="button" class="btn btn-primary" id="btnSave">Сохранить</button>
       </div>
     </div>
   `;
@@ -137,31 +202,25 @@ function openRulesModal(profileName) {
 
   const renderRulesList = () => {
     rulesContainer.innerHTML = rules.map((r, i) => `
-      <div class="flex gap-4" style="align-items:center;margin-bottom:4px;">
-        <input type="checkbox" class="chk-rule" data-idx="${i}" ${r.enabled ? 'checked' : ''} />
+      <div class="row-group" style="flex-wrap:nowrap; margin-bottom:4px;">
+        <input type="checkbox" class="chk-rule" data-idx="${i}" ${r.enabled ? 'checked' : ''} style="width:auto;" />
         <input type="text" class="input inp-rule" data-idx="${i}" value="${escapeHtml(r.text)}" style="flex:1;" />
-        <button class="btn btn-sm btn-danger btn-del-rule" data-idx="${i}">✕</button>
+        <button type="button" class="btn btn-sm btn-danger btn-del-rule" data-idx="${i}">✕</button>
       </div>
     `).join('');
-  };
-  renderRulesList();
 
-  const bindRulesList = () => {
     rulesContainer.querySelectorAll('.btn-del-rule').forEach(btn => {
       btn.onclick = () => {
-        const idx = Number(btn.dataset.idx);
-        rules.splice(idx, 1);
+        rules.splice(Number(btn.dataset.idx), 1);
         renderRulesList();
-        bindRulesList();
       };
     });
   };
-  bindRulesList();
+  renderRulesList();
 
   overlay.querySelector('#btnAddRuleInForm').onclick = () => {
     rules.push({ text: 'Новое правило...', enabled: true });
     renderRulesList();
-    bindRulesList();
   };
 
   overlay.querySelector('#btnCloseModal').onclick = close;
@@ -174,13 +233,13 @@ function openRulesModal(profileName) {
       Storage.save();
       toast(`Активный профиль: ${profileName}`, 'success');
       close();
-      refreshList();
+      refreshRulesTab();
     };
   }
 
   overlay.querySelector('#btnSave').onclick = () => {
     const newName = overlay.querySelector('#editProfileName').value.trim();
-    if (!newName) { toast('Название не может быть пустым', 'error'); return; }
+    if (!newName) return toast('Название не может быть пустым', 'error');
 
     const updated = [];
     rulesContainer.querySelectorAll('.inp-rule').forEach(inp => {
@@ -203,6 +262,6 @@ function openRulesModal(profileName) {
     Storage.save();
     toast('Профиль сохранен', 'success');
     close();
-    refreshList();
+    refreshRulesTab();
   };
 }
