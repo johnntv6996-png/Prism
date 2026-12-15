@@ -43,7 +43,10 @@
   letter-spacing: 0.5px;
 }
 
-/* Крестик — только на мобильном */
+/* На десктопе кнопки открытия/закрытия сайдбара всегда скрыты */
+#btnOpenSidebar,
+#btnCloseSidebar,
+.mobile-only,
 .sidebar-close-btn {
   display: none;
 }
@@ -193,10 +196,6 @@
 }
 
 /* ===== МОБИЛЬНЫЕ ===== */
-.mobile-only {
-  display: none;
-}
-
 .sidebar-backdrop {
   display: none;
   position: fixed;
@@ -209,10 +208,6 @@
 }
 
 @media (max-width: 768px) {
-  .mobile-only {
-    display: inline-flex;
-  }
-
   .sidebar {
     position: fixed;
     top: 0;
@@ -234,8 +229,19 @@
     opacity: 1;
   }
 
-  /* Крестик показываем только на мобильном */
-  .sidebar-close-btn {
+  /* На мобильном показываем гамбургер, только когда сайдбар ЗАКРЫТ */
+  #btnOpenSidebar,
+  .mobile-only {
+    display: inline-flex;
+  }
+
+  .layout:has(.sidebar.open) #btnOpenSidebar {
+    display: none;
+  }
+
+  /* Крестик показываем только внутри открытого сайдбара */
+  .sidebar.open #btnCloseSidebar,
+  .sidebar.open .sidebar-close-btn {
     display: inline-flex;
   }
 
