@@ -2,9 +2,9 @@
 // СИНХРОНИЗАЦИЯ С GITHUB (PULL / PUSH)
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ProjectFS } from '/Prism/core/project-fs.js';
-import { ghRequest } from '/Prism/services/github-core.js';
+import { Storage } from '../core/storage.js';
+import { ProjectFS } from '../core/project-fs.js';
+import { ghRequest } from './github-core.js';
 
 const TEXT_EXTS = new Set(['.html', '.css', '.js', '.json', '.md', '.txt', '.py', '.svg', '.bat']);
 

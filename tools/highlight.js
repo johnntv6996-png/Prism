@@ -2,7 +2,7 @@
 // ПОДСВЕТКА СИНТАКСИСА
 // ==========================================
 
-import { escapeHtml } from '/Prism/tools/dom.js';
+import { escapeHtml } from './dom.js';
 
 const KW = new Set((
   'const let var function return if else for while do switch case break continue new class extends super ' +

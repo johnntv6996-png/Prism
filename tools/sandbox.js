@@ -2,8 +2,8 @@
 // ПЕСОЧНИЦА (ПРЕДПРОСМОТР HTML)
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ProjectFS } from '/Prism/core/project-fs.js';
+import { Storage } from '../core/storage.js';
+import { ProjectFS } from '../core/project-fs.js';
 
 export function buildSandboxHtml(source = 'projects') {
   const pName = Storage.state.activeProject;

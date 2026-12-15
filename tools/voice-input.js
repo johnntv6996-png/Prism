@@ -2,7 +2,7 @@
 // ГОЛОСОВОЙ ВВОД
 // ==========================================
 
-import { toast } from '/Prism/tools/toast.js';
+import { toast } from './toast.js';
 
 export function startVoiceInput(onText) {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;

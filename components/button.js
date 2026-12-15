@@ -2,7 +2,7 @@
 // КОМПОНЕНТ: КНОПКА
 // ==========================================
 
-import { getIcon } from '/Prism/tools/icons.js';
+import { getIcon } from '../tools/icons.js';
 
 export function createButton({ text = '', icon = '', variant = 'default', size = '', onClick = null, attrs = {} } = {}) {
   const btn = document.createElement('button');

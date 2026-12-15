@@ -2,4 +2,4 @@
 // КОМПОНЕНТ: УВЕДОМЛЕНИЕ (TOAST)
 // ==========================================
 
-export { toast } from '/Prism/tools/toast.js';
+export { toast } from '../tools/toast.js';

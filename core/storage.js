@@ -2,7 +2,7 @@
 // ХРАНИЛИЩЕ НАСТРОЕК
 // ==========================================
 
-import { DEFAULT_STATE } from '/Prism/core/presets.js';
+import { DEFAULT_STATE } from './presets.js';
 
 const STORAGE_KEY = 'prism_state_v1';
 

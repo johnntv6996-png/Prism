@@ -2,7 +2,7 @@
 // СРАВНЕНИЕ ТЕКСТА (DIFF)
 // ==========================================
 
-import { escapeHtml } from '/Prism/tools/dom.js';
+import { escapeHtml } from './dom.js';
 
 const CONTEXT = 3;
 

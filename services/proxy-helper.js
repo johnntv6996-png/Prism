@@ -2,7 +2,7 @@
 // ПОМОЩНИК ДЛЯ CORS-ПРОКСИ
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
+import { Storage } from '../core/storage.js';
 
 export function resolveEndpoint(provider, path) {
   const cleanBase = provider.baseUrl.replace(/\/+$/, '');

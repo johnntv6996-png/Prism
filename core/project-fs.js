@@ -2,8 +2,8 @@
 // ФАЙЛОВАЯ СИСТЕМА ПРОЕКТА
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { toast } from '/Prism/tools/toast.js';
+import { Storage } from './storage.js';
+import { toast } from '../tools/toast.js';
 
 export const ProjectFS = {
   ensure(name) {

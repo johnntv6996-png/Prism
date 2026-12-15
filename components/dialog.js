@@ -2,7 +2,7 @@
 // КОМПОНЕНТ: ДИАЛОГОВОЕ ОКНО (CONFIRM / PROMPT)
 // ==========================================
 
-import { escapeHtml } from '/Prism/tools/dom.js';
+import { escapeHtml } from '../tools/dom.js';
 
 function build(message, { input = false, value = '', okText = 'OK', danger = false } = {}) {
   return new Promise((resolve) => {

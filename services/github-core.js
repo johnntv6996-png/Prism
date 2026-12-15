@@ -2,9 +2,9 @@
 // БАЗОВЫЕ ЗАПРОСЫ К GITHUB API
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
+import { Storage } from '../core/storage.js';
 
-const GH_API = 'https://api.github.com';
+const GH_API = 'https://github.com';
 
 export async function ghRequest(endpoint, options = {}) {
   const token = Storage.state.github.token;

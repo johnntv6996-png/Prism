@@ -2,10 +2,10 @@
 // КЛИЕНТ ДЛЯ НЕЙРОСЕТЕЙ
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ProjectFS } from '/Prism/core/project-fs.js';
-import { KeyRotator } from '/Prism/services/key-rotator.js';
-import { resolveEndpoint } from '/Prism/services/proxy-helper.js';
+import { Storage } from '../core/storage.js';
+import { ProjectFS } from '../core/project-fs.js';
+import { KeyRotator } from './key-rotator.js';
+import { resolveEndpoint } from './proxy-helper.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -123,7 +123,7 @@ export async function callAI(modelId, roleKey, history, onStatus, opts = {}) {
 
       const ctype = res.headers.get('content-type') || '';
       if (onToken && res.body && ctype.includes('text/event-stream')) {
-        const r = await readStream(res, (t) => { onToken(t); });
+        const r = await readStream(res, (t) => { fullReply = t; onToken(t); });
         return r.text;
       } else {
         const data = await res.json();

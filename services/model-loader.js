@@ -2,10 +2,10 @@
 // ЗАГРУЗКА СПИСКА МОДЕЛЕЙ
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { KeyRotator } from '/Prism/services/key-rotator.js';
-import { parseHeaders } from '/Prism/services/ai-client.js';
-import { resolveEndpoint } from '/Prism/services/proxy-helper.js';
+import { Storage } from '../core/storage.js';
+import { KeyRotator } from './key-rotator.js';
+import { parseHeaders } from './ai-client.js';
+import { resolveEndpoint } from './proxy-helper.js';
 
 function fetchWithTimeout(url, options = {}, ms = 30000) {
   const controller = new AbortController();
@@ -23,7 +23,7 @@ export async function fetchModelsList(providerId) {
   if (!apiKey) throw new Error('Добавьте хотя бы один API-ключ для загрузки моделей.');
 
   const baseUrl = prov.baseUrl.replace(/\/+$/, '');
-  const isGemini = baseUrl.includes('generativelanguage.googleapis.com');
+  const isGemini = baseUrl.includes('https://googleapis.com');
 
   let url = '';
   const headers = { ...parseHeaders(prov) };

@@ -2,8 +2,8 @@
 // ИСТОРИЯ КОММИТОВ GITHUB
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ghRequest } from '/Prism/services/github-core.js';
+import { Storage } from '../core/storage.js';
+import { ghRequest } from './github-core.js';
 
 export async function getBranchCommits() {
   const { repo, branch } = Storage.state.github;

@@ -2,8 +2,8 @@
 // РЕНДЕР MARKDOWN
 // ==========================================
 
-import { escapeHtml } from '/Prism/tools/dom.js';
-import { highlight } from '/Prism/tools/highlight.js';
+import { escapeHtml } from './dom.js';
+import { highlight } from './highlight.js';
 
 const PH = '\u0000';
 
@@ -14,10 +14,10 @@ function inline(raw) {
     return `${PH}${codes.length - 1}${PH}`;
   });
   s = s
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?!\w)/g, '$1<em>$2</em>')
-    .replace(/~~([^~\n]+)~~/g, '<del>$1</del>')
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>\$1</strong>')
+    .replace(/(^|[^*\w])\*([^*\s][^*\n]*?)\*(?!\w)/g, '\$1<em>\$2</em>')
+    .replace(/~~([^~\n]+)~~/g, '<del>\$1</del>')
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="\$2" target="_blank" rel="noopener noreferrer">\$1</a>');
   return s.replace(new RegExp(`${PH}(\\d+)${PH}`, 'g'), (_, i) => `<code>${codes[i]}</code>`);
 }
 
