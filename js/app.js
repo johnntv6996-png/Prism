@@ -14,7 +14,6 @@ import { dialogPrompt } from '../components/dialog.js';
 import { bindModalClose, openModal } from '../components/modal.js';
 import { ChatPage } from '../pages/chat.js';
 import { SettingsPage } from '../pages/settings.js';
-import { PreviewPage } from '../pages/preview.js';
 
 function init() {
   Storage.init();
@@ -29,7 +28,6 @@ function init() {
 
   ChatPage.init();
   SettingsPage.init();
-  PreviewPage.init();
 
   bindGlobalEvents();
   updateTopSelectors();
@@ -107,7 +105,7 @@ function renderSidebar() {
       ChatStore.activeId = el.dataset.id;
       renderSidebar();
       ChatPage.renderAll();
-      closeSidebar();
+      if (window.innerWidth <= 768) closeSidebar();
     };
   });
 
@@ -211,7 +209,7 @@ function bindGlobalEvents() {
       ChatStore.create();
       renderSidebar();
       ChatPage.renderAll();
-      closeSidebar();
+      if (window.innerWidth <= 768) closeSidebar();
     };
   }
 
@@ -290,7 +288,7 @@ function bindGlobalEvents() {
   const filesBtn = $('btnFiles');
   if (filesBtn) {
     filesBtn.onclick = () => {
-      closeSidebar();
+      if (window.innerWidth <= 768) closeSidebar();
       import('../pages/files.js').then(({ renderFilesModal }) => {
         renderFilesModal(updateTopSelectors);
         openModal('filesModal');
