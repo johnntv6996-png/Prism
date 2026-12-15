@@ -64,12 +64,34 @@ function updateTopSelectors() {
   else if (Storage.state.models.length > 1 && devModel) devModel.selectedIndex = 1;
 }
 
+function findChatMatch(chat, q) {
+  if (!q) return { matched: true, snippet: '' };
+  if (chat.title.toLowerCase().includes(q)) return { matched: true, snippet: '' };
+
+  const msgs = chat.messages || [];
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const text = String(msgs[i].text || '');
+    const idx = text.toLowerCase().indexOf(q);
+    if (idx !== -1) {
+      const start = Math.max(0, idx - 18);
+      const end = Math.min(text.length, idx + q.length + 32);
+      const raw = (start > 0 ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ') + (end < text.length ? '…' : '');
+      return { matched: true, snippet: raw };
+    }
+  }
+  return { matched: false, snippet: '' };
+}
+
 function renderSidebar() {
   const listEl = $('chatList');
   if (!listEl) return;
 
   const q = String($('chatSearch')?.value || '').trim().toLowerCase();
-  const list = ChatStore.chats.filter((c) => !q || c.title.toLowerCase().includes(q));
+  const entries = [];
+  for (const c of ChatStore.chats) {
+    const res = findChatMatch(c, q);
+    if (res.matched) entries.push({ chat: c, snippet: res.snippet });
+  }
 
   let html = '';
   let lastGroup = '';
@@ -84,15 +106,21 @@ function renderSidebar() {
     return 'Ранее';
   };
 
-  list.forEach((c) => {
+  entries.forEach(({ chat: c, snippet }) => {
     const g = groupLabel(c);
     if (g !== lastGroup) {
       html += `<div class="chat-group">${g}</div>`;
       lastGroup = g;
     }
+    const sub = snippet
+      ? `<div class="text-muted" style="font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:2px;">${escapeHtml(snippet)}</div>`
+      : '';
     html += `
       <div class="chat-item ${c.id === ChatStore.activeId ? 'active' : ''}" data-id="${c.id}">
-        <span class="chat-item-title">${escapeHtml(c.title)}</span>
+        <div style="flex:1; min-width:0;">
+          <div class="chat-item-title">${escapeHtml(c.title)}</div>
+          ${sub}
+        </div>
         <button class="chat-more-btn" data-more="${c.id}" title="Действия">⋯</button>
       </div>`;
   });
@@ -307,3 +335,4 @@ function bindGlobalEvents() {
 }
 
 init();
+
