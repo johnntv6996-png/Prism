@@ -2,21 +2,20 @@
 // ВКЛАДКА: ПРОВАЙДЕРЫ
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { KeyRotator } from '/Prism/services/key-rotator.js';
-import { fetchModelsList } from '/Prism/services/model-loader.js';
-import { escapeHtml } from '/Prism/tools/dom.js';
-import { toast } from '/Prism/tools/toast.js';
-import { createCard } from '/Prism/components/card.js';
-import { createButton, createIconButton } from '/Prism/components/button.js';
-import { createInput } from '/Prism/components/input.js';
-import { dialogConfirm } from '/Prism/components/dialog.js';
+import { Storage } from '../core/storage.js';
+import { KeyRotator } from '../services/key-rotator.js';
+import { fetchModelsList } from '../services/model-loader.js';
+import { escapeHtml } from '../tools/dom.js';
+import { toast } from '../tools/toast.js';
+import { createCard } from '../components/card.js';
+import { createButton, createIconButton } from '../components/button.js';
+import { createInput } from '../components/input.js';
+import { dialogConfirm } from '../components/dialog.js';
 
 export function renderProviders() {
   const container = document.createElement('div');
   container.className = 'providers-container';
 
-  // CORS-прокси с кнопкой сохранения
   const proxyWrap = document.createElement('div');
   proxyWrap.className = 'form-group';
 
@@ -31,7 +30,7 @@ export function renderProviders() {
 
   const proxyInput = createInput({
     value: Storage.state.corsProxy || '',
-    placeholder: 'https://your-worker.workers.dev/?url='
+    placeholder: 'https://workers.dev'
   });
   proxyInput.id = 'corsProxyInput';
   proxyInput.style.flex = '1';
@@ -59,7 +58,6 @@ export function renderProviders() {
   proxyWrap.appendChild(proxyHint);
   container.appendChild(proxyWrap);
 
-  // Список провайдеров
   const list = document.createElement('div');
   list.className = 'list';
   list.id = 'providersList';
@@ -69,7 +67,6 @@ export function renderProviders() {
   });
   container.appendChild(list);
 
-  // Кнопка «Добавить провайдера»
   const addBtn = createButton({
     text: '+ Добавить провайдера',
     variant: 'primary',
@@ -116,9 +113,7 @@ function renderProviderItem(p) {
   });
 }
 
-export function bindProviders(container) {
-  // Всё уже привязано при создании
-}
+export function bindProviders(container) {}
 
 function openProviderModal(provider) {
   const isNew = !provider;
@@ -133,6 +128,7 @@ function openProviderModal(provider) {
 
   const overlay = document.createElement('div');
   overlay.className = 'modal open';
+  overlay.dataset.dynamicModal = 'true';
   overlay.innerHTML = `
     <div class="modal-content">
       <div class="modal-header">
@@ -172,10 +168,10 @@ function openProviderModal(provider) {
 
   const close = () => overlay.remove();
 
-  document.getElementById('btnCloseModal').onclick = close;
-  document.getElementById('btnCancel').onclick = close;
+  overlay.querySelector('#btnCloseModal').onclick = close;
+  overlay.querySelector('#btnCancel').onclick = close;
 
-  const modelsContainer = document.getElementById('modelsContainer');
+  const modelsContainer = overlay.querySelector('#modelsContainer');
   const renderModels = () => {
     const list = Storage.state.models.filter(m => m.providerId === p.id);
     modelsContainer.innerHTML = list.length
@@ -191,24 +187,27 @@ function openProviderModal(provider) {
   };
   renderModels();
 
-  document.getElementById('btnFetchModels').onclick = async () => {
-    const btn = document.getElementById('btnFetchModels');
+  overlay.querySelector('#btnFetchModels').onclick = async () => {
+    const btn = overlay.querySelector('#btnFetchModels');
     btn.textContent = '⏳...';
     try {
-      const baseUrl = document.getElementById('editBaseUrl').value.trim();
-      const apiKeys = document.getElementById('editApiKeys').value.split(/[\n,]+/).map(k => k.trim()).filter(Boolean);
+      const baseUrl = overlay.querySelector('#editBaseUrl').value.trim();
+      const apiKeys = overlay.querySelector('#editApiKeys').value.split(/[\n,]+/).map(k => k.trim()).filter(Boolean);
       if (!apiKeys.length) throw new Error('Добавьте хотя бы один API-ключ.');
 
-      const tempProv = { ...p, baseUrl, apiKeys, id: p.id || 'temp' };
-      const oldProvs = [...Storage.state.providers];
-      Storage.state.providers.push(tempProv);
+      if (isNew && !p.id) {
+        p.id = 'prov_' + Date.now();
+        Storage.state.providers.push({ ...p, title: overlay.querySelector('#editTitle').value.trim() || 'Новый провайдер', baseUrl, apiKeys });
+      }
 
-      const list = await fetchModelsList(tempProv.id);
-      Storage.state.providers = oldProvs;
+      const tempProv = { ...p, baseUrl, apiKeys };
+      const idx = Storage.state.providers.findIndex(x => x.id === p.id);
+      if (idx >= 0) Storage.state.providers[idx] = tempProv;
 
+      const list = await fetchModelsList(p.id);
       list.forEach(modelName => {
         const exists = Storage.state.models.find(m => m.providerId === p.id && m.name === modelName);
-        if (!exists && p.id) {
+        if (!exists) {
           Storage.state.models.push({ id: 'model_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name: modelName, providerId: p.id });
         }
       });
@@ -222,20 +221,19 @@ function openProviderModal(provider) {
     }
   };
 
-  document.getElementById('btnSave').onclick = () => {
-    const title = document.getElementById('editTitle').value.trim() || 'Без названия';
-    let baseUrl = document.getElementById('editBaseUrl').value.trim();
+  overlay.querySelector('#btnSave').onclick = () => {
+    const title = overlay.querySelector('#editTitle').value.trim() || 'Без названия';
+    let baseUrl = overlay.querySelector('#editBaseUrl').value.trim();
     if (baseUrl && !/^https?:\/\//i.test(baseUrl)) baseUrl = 'https://' + baseUrl;
-    const apiKeys = document.getElementById('editApiKeys').value.split(/[\n,]+/).map(k => k.trim()).filter(Boolean);
-    const enabled = document.getElementById('editEnabled').checked;
-    const useProxy = document.getElementById('editUseProxy').checked;
+    const apiKeys = overlay.querySelector('#editApiKeys').value.split(/[\n,]+/).map(k => k.trim()).filter(Boolean);
+    const enabled = overlay.querySelector('#editEnabled').checked;
+    const useProxy = overlay.querySelector('#editUseProxy').checked;
 
-    if (isNew) {
-      const newProv = { id: 'prov_' + Date.now(), title, baseUrl, apiKeys, enabled, useProxy, customHeaders: '' };
-      Storage.state.providers.push(newProv);
-      p.id = newProv.id;
+    const existing = Storage.state.providers.find(x => x.id === p.id);
+    if (!existing) {
+      Storage.state.providers.push({ id: p.id || ('prov_' + Date.now()), title, baseUrl, apiKeys, enabled, useProxy, customHeaders: '' });
     } else {
-      Object.assign(p, { title, baseUrl, apiKeys, enabled, useProxy });
+      Object.assign(existing, { title, baseUrl, apiKeys, enabled, useProxy });
     }
     Storage.save();
     toast('Сохранено', 'success');

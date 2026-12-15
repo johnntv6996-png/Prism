@@ -2,12 +2,12 @@
 // ВКЛАДКА: ДАННЫЕ
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ProjectFS } from '/Prism/core/project-fs.js';
-import { toast } from '/Prism/tools/toast.js';
-import { dialogConfirm } from '/Prism/components/dialog.js';
-import { createCard } from '/Prism/components/card.js';
-import { createIconButton } from '/Prism/components/button.js';
+import { Storage } from '../core/storage.js';
+import { ProjectFS } from '../core/project-fs.js';
+import { toast } from '../tools/toast.js';
+import { dialogConfirm } from '../components/dialog.js';
+import { createCard } from '../components/card.js';
+import { createIconButton } from '../components/button.js';
 
 export function renderData() {
   const container = document.createElement('div');
@@ -68,6 +68,4 @@ export function renderData() {
   return container;
 }
 
-export function bindData(container) {
-  // Всё привязано при создании
-}
+export function bindData(container) {}

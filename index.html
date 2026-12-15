@@ -20,28 +20,24 @@
   <link rel="stylesheet" href="./css/layout.css" />
   <link rel="stylesheet" href="./css/components.css" />
 
-  <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script defer src="https://cloudflare.com" onerror="this.onerror=null;this.src='./js/jszip.min.js';"></script>
 </head>
 <body>
   <div class="layout">
     <!-- ===== САЙДБАР ===== -->
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
     <aside class="sidebar" id="sidebar">
-      <!-- Шапка: имя приложения + крестик (только на мобильном) -->
       <div class="sidebar-header">
         <div class="sidebar-brand">Prism</div>
         <button class="btn-icon sidebar-close-btn" id="btnCloseSidebar" data-icon="x" title="Закрыть"></button>
       </div>
 
-      <!-- Поиск -->
       <div class="sidebar-search">
         <input type="search" id="chatSearch" placeholder="Поиск по чатам..." aria-label="Поиск по чатам" />
       </div>
 
-      <!-- Список чатов (скроллится) -->
       <div class="sidebar-content" id="chatList"></div>
 
-      <!-- Футер: новый чат, настройки, тема -->
       <div class="sidebar-footer">
         <button class="btn btn-primary btn-block" id="btnNewChat">
           <span data-icon="plus"></span>
@@ -62,16 +58,17 @@
       <header class="main-header">
         <div class="header-left">
           <button class="btn-icon mobile-only" id="btnOpenSidebar" data-icon="menu" title="Чаты"></button>
-          <select id="modeSelect" class="select" style="width:auto; min-width:100px;">
+          <select id="modeSelect" class="select" style="width:auto; min-width:96px;">
             <option value="solo">Solo</option>
             <option value="chain">Команда</option>
             <option value="compare">Консилиум</option>
           </select>
-          <select id="primaryModel" class="select" style="width:auto; min-width:140px;"></select>
-          <select id="devModel" class="select" style="width:auto; min-width:140px; display:none;"></select>
+          <select id="primaryModel" class="select" style="width:auto; min-width:130px; max-width:200px;"></select>
+          <select id="devModel" class="select" style="width:auto; min-width:130px; max-width:200px; display:none;"></select>
         </div>
         <div class="header-right">
-          <button class="btn-icon" id="btnFiles" data-icon="folder" title="Файлы чата"></button>
+          <button class="btn-icon" id="btnPreview" data-icon="play" title="Live-предпросмотр"></button>
+          <button class="btn-icon" id="btnFiles" data-icon="folder" title="Файлы проекта"></button>
         </div>
       </header>
 
@@ -79,25 +76,25 @@
 
       <div class="main-content">
         <div class="messages-container" id="chatArea"></div>
-        <button class="scroll-down" id="btnScrollDown" style="display:none;">↓</button>
+        <button class="scroll-down" id="btnScrollDown" style="display:none;" title="Вниз">↓</button>
       </div>
 
       <div class="input-wrapper">
         <div class="presets-row" id="presetsBar"></div>
         <div class="composer-box">
           <button class="btn-icon btn-ghost" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
-          <textarea id="promptInput" rows="1" placeholder="Напишите сообщение... (Enter — отправить, Shift+Enter — перенос)"></textarea>
-          <button class="btn btn-primary" id="btnSend" data-icon="arrowUp" title="Отправить"></button>
+          <textarea id="promptInput" rows="1" placeholder="Напишите сообщение..."></textarea>
+          <button class="btn btn-primary send-btn" id="btnSend" data-icon="arrowUp" title="Отправить"></button>
         </div>
       </div>
     </main>
   </div>
 
-  <!-- Модалка: Файлы чата -->
+  <!-- Модалка: Файлы проекта -->
   <div class="modal" id="filesModal">
     <div class="modal-content">
       <div class="modal-header">
-        <span>Файлы чата</span>
+        <span>Файлы проекта</span>
         <button class="btn-icon" data-close-modal data-icon="x"></button>
       </div>
       <div class="modal-body" id="filesModalBody"></div>
@@ -117,17 +114,17 @@
   </div>
 
   <!-- Модалка: Предпросмотр -->
-  <div class="modal" id="previewModal">
+  <div class="modal modal-fullscreen" id="previewModal">
     <div class="modal-content">
       <div class="modal-header">
         <span>Live-предпросмотр</span>
         <div class="flex gap-8">
-          <button class="btn btn-sm" id="btnToggleMobile">ПК / Смартфон</button>
+          <button class="btn btn-sm" id="btnToggleMobile">📱 ПК / Смартфон</button>
           <button class="btn-icon" data-close-modal data-icon="x"></button>
         </div>
       </div>
-      <div class="modal-body">
-        <div id="previewErrorBox" class="error-banner" style="display:none;">
+      <div class="modal-body" style="padding:0; background:var(--bg-sidebar); align-items:center;">
+        <div id="previewErrorBox" class="error-banner" style="display:none; width:100%;">
           <span id="previewErrorText"></span>
           <button class="btn btn-sm btn-danger" id="btnFixError">Исправить через ИИ</button>
         </div>
@@ -144,7 +141,7 @@
         <button class="btn-icon" data-close-modal data-icon="x"></button>
       </div>
       <div class="modal-body">
-        <pre id="diffBody" style="font-size:12px; overflow-x:auto;"></pre>
+        <div id="diffBody" class="diff-container"></div>
       </div>
     </div>
   </div>
@@ -152,7 +149,7 @@
   <!-- Попап действий с чатом -->
   <div class="chat-popup" id="chatPopup">
     <button data-action="rename">✎ Переименовать</button>
-    <button data-action="files">📁 Файлы чата</button>
+    <button data-action="files">📁 Файлы проекта</button>
     <button data-action="delete" class="danger">🗑 Удалить</button>
   </div>
 

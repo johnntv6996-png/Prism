@@ -1,11 +1,13 @@
 // ==========================================
-// СТРАНИЦА: ФАЙЛЫ ЧАТА
+// СТРАНИЦА: ФАЙЛЫ ПРОЕКТА
 // ==========================================
 
-import { ChatStore } from '/Prism/core/chat-store.js';
-import { $, escapeHtml } from '/Prism/tools/dom.js';
-import { toast } from '/Prism/tools/toast.js';
-import { dialogConfirm } from '/Prism/components/dialog.js';
+import { Storage } from '../core/storage.js';
+import { ChatStore } from '../core/chat-store.js';
+import { ProjectFS } from '../core/project-fs.js';
+import { $, escapeHtml } from '../tools/dom.js';
+import { toast } from '../tools/toast.js';
+import { dialogConfirm } from '../components/dialog.js';
 
 const tokens = (s) => Math.ceil((s || '').length / 3.5);
 const fmt = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n));
@@ -17,7 +19,15 @@ let editing = null;
 export function renderFilesModal(onUpdated) {
   const chat = ChatStore.active();
   if (!chat.files) chat.files = {};
-  const proj = { files: chat.files };
+  const proj = ProjectFS.active();
+
+  for (const [k, v] of Object.entries(chat.files)) {
+    if (!proj.files[k]) proj.files[k] = { ...v };
+  }
+  for (const [k, v] of Object.entries(proj.files)) {
+    if (!chat.files[k]) chat.files[k] = { ...v };
+  }
+
   filter = '';
   editing = null;
 
@@ -35,11 +45,17 @@ export function renderFilesModal(onUpdated) {
     <div class="files-summary" id="filesSummary" style="font-size:13px; color:var(--text-muted); padding:4px 2px;"></div>
     <div id="filesList" class="files-list" style="display:flex; flex-direction:column; gap:6px;"></div>
     <div class="drop-hint" style="border:1px dashed var(--border-strong); border-radius:var(--r-md); padding:10px; text-align:center; font-size:12px; color:var(--text-muted);">
-      Перетащите файлы сюда, чтобы добавить их в чат
+      Перетащите файлы сюда, чтобы добавить их в проект
     </div>
   `;
 
   const list = $('filesList');
+
+  const syncSave = () => {
+    ChatStore.save();
+    Storage.save();
+    if (onUpdated) onUpdated();
+  };
 
   const renderList = () => {
     const q = filter.trim().toLowerCase();
@@ -53,7 +69,7 @@ export function renderFilesModal(onUpdated) {
       (selTokens > 30000 ? ' — много, ответы будут дорогими и медленными' : '');
 
     if (!entries.length) {
-      list.innerHTML = `<p class="muted">${all.length ? 'Ничего не найдено.' : 'Папка пуста. Загрузите файлы или попросите ИИ их создать.'}</p>`;
+      list.innerHTML = `<p class="text-muted">${all.length ? 'Ничего не найдено.' : 'Папка пуста. Загрузите файлы, сделайте Pull из GitHub или попросите ИИ их создать.'}</p>`;
       return;
     }
 
@@ -61,17 +77,17 @@ export function renderFilesModal(onUpdated) {
       const p = escapeHtml(path);
       const row = `
         <div class="file-row" style="display:flex; align-items:center; gap:8px; background:var(--bg-surface); border:1px solid var(--border); padding:7px 10px; border-radius:var(--r-sm);">
-          <label class="row-group file-row-main" style="flex:1; min-width:0; display:flex; align-items:center; gap:8px;">
+          <label class="row-group file-row-main" style="flex:1; min-width:0; display:flex; align-items:center; gap:8px; cursor:pointer;">
             <input type="checkbox" class="chk-ctx" data-path="${p}" ${info.selected ? 'checked' : ''} style="width:auto;" />
             <span class="file-name" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${p}</span>
           </label>
-          <span class="muted file-meta" style="font-size:11px; white-space:nowrap;">≈ ${fmt(tokens(info.content))} ток.</span>
+          <span class="text-muted" style="font-size:11px; white-space:nowrap;">≈ ${fmt(tokens(info.content))} ток.</span>
           <button class="btn btn-sm btn-edit" data-path="${p}">${editing === path ? 'Закрыть' : 'Открыть'}</button>
           <button class="btn btn-sm btn-danger btn-del-proj" data-path="${p}">Удалить</button>
         </div>`;
       const editor = editing === path ? `
         <div class="file-editor" style="display:flex; flex-direction:column; gap:8px; margin:-2px 0 6px;">
-          <textarea class="textarea file-edit-area" rows="12" spellcheck="false" style="font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12.5px; min-height:200px;">${escapeHtml(info.content)}</textarea>
+          <textarea class="textarea file-edit-area" rows="12" spellcheck="false" style="font-family:var(--font-mono); font-size:12.5px; min-height:200px;">${escapeHtml(info.content)}</textarea>
           <div class="row-group">
             <button class="btn btn-sm btn-success btn-save-file" data-path="${p}">Сохранить</button>
             <button class="btn btn-sm btn-cancel-file">Отмена</button>
@@ -88,22 +104,22 @@ export function renderFilesModal(onUpdated) {
         toast(`Пропущен (не текст или слишком большой): ${file.name}`, 'error');
         continue;
       }
-      if (!chat.files) chat.files = {};
-      chat.files[file.name] = { content: await file.text(), selected: true };
+      const text = await file.text();
+      proj.files[file.name] = { content: text, selected: true };
+      chat.files[file.name] = { content: text, selected: true };
       added++;
     }
     if (added) {
-      ChatStore.save();
+      syncSave();
       toast(`Добавлено файлов: ${added}`, 'success');
     }
-    if (onUpdated) onUpdated();
     renderList();
   };
 
   const setAll = (val) => {
+    Object.values(proj.files).forEach((f) => (f.selected = val));
     Object.values(chat.files).forEach((f) => (f.selected = val));
-    ChatStore.save();
-    if (onUpdated) onUpdated();
+    syncSave();
     renderList();
   };
 
@@ -124,9 +140,10 @@ export function renderFilesModal(onUpdated) {
   list.onchange = (e) => {
     const chk = e.target.closest('.chk-ctx');
     if (!chk) return;
-    chat.files[chk.dataset.path].selected = chk.checked;
-    ChatStore.save();
-    if (onUpdated) onUpdated();
+    const path = chk.dataset.path;
+    if (proj.files[path]) proj.files[path].selected = chk.checked;
+    if (chat.files[path]) chat.files[path].selected = chk.checked;
+    syncSave();
     renderList();
   };
 
@@ -143,17 +160,21 @@ export function renderFilesModal(onUpdated) {
       renderList();
     } else if (save) {
       const path = save.dataset.path;
-      chat.files[path].content = list.querySelector('.file-edit-area').value;
-      ChatStore.save();
+      const newVal = list.querySelector('.file-edit-area').value;
+      if (proj.files[path]) proj.files[path].content = newVal;
+      if (chat.files[path]) chat.files[path].content = newVal;
+      syncSave();
       editing = null;
       toast(`Сохранено: ${path}`, 'success');
-      if (onUpdated) onUpdated();
       renderList();
     } else if (del) {
-      if (!(await dialogConfirm(`Удалить файл ${del.dataset.path} из чата?`, { danger: true, okText: 'Удалить' }))) return;
-      delete chat.files[del.dataset.path];
-      ChatStore.save();
-      if (onUpdated) onUpdated();
+      const path = del.dataset.path;
+      if (!(await dialogConfirm(`Удалить файл ${path} из проекта?`, { danger: true, okText: 'Удалить' }))) return;
+      delete proj.files[path];
+      delete chat.files[path];
+      const pName = Storage.state.activeProject;
+      if (Storage.state.workspace[pName]) delete Storage.state.workspace[pName][path];
+      syncSave();
       renderList();
     }
   };

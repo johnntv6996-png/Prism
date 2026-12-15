@@ -9,7 +9,10 @@ export function openModal(id) {
 
 export function closeModal(id) {
   const modal = document.getElementById(id);
-  if (modal) modal.classList.remove('open');
+  if (modal) {
+    if (modal.dataset.dynamicModal) modal.remove();
+    else modal.classList.remove('open');
+  }
 }
 
 export function bindModalClose() {
@@ -28,8 +31,12 @@ export function bindModalClose() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
-      const open = document.querySelector('.modal.open');
-      if (open) open.classList.remove('open');
+      const modals = document.querySelectorAll('.modal.open');
+      const top = modals[modals.length - 1];
+      if (top) {
+        if (top.dataset.dynamicModal) top.remove();
+        else top.classList.remove('open');
+      }
     }
   });
 }

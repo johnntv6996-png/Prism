@@ -2,13 +2,13 @@
 // СТРАНИЦА: НАСТРОЙКИ (ГЛАВНЫЙ ФАЙЛ)
 // ==========================================
 
-import { $ } from '/Prism/tools/dom.js';
-import { openModal } from '/Prism/components/modal.js';
-import { createTabs } from '/Prism/components/tabs.js';
-import { renderProviders, bindProviders } from '/Prism/pages/providers.js';
-import { renderRules, bindRules } from '/Prism/pages/rules.js';
-import { renderGithub, bindGithub } from '/Prism/pages/github.js';
-import { renderData, bindData } from '/Prism/pages/data.js';
+import { $ } from '../tools/dom.js';
+import { openModal } from '../components/modal.js';
+import { createTabs } from '../components/tabs.js';
+import { renderProviders, bindProviders } from './providers.js';
+import { renderRules, bindRules } from './rules.js';
+import { renderGithub, bindGithub } from './github.js';
+import { renderData, bindData } from './data.js';
 
 const TABS = ['Провайдеры', 'Правила', 'GitHub', 'Данные'];
 let activeTab = 0;
@@ -31,7 +31,6 @@ export const SettingsPage = {
     const tabsContainer = $('settingsTabs');
     if (!tabsContainer) return;
 
-    // Очищаем старые вкладки, чтобы активный класс не «залипал»
     tabsContainer.innerHTML = '';
 
     const tabs = createTabs({

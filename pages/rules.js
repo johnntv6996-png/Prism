@@ -2,13 +2,13 @@
 // ВКЛАДКА: ПРАВИЛА
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ProjectFS } from '/Prism/core/project-fs.js';
-import { escapeHtml } from '/Prism/tools/dom.js';
-import { toast } from '/Prism/tools/toast.js';
-import { dialogPrompt, dialogConfirm } from '/Prism/components/dialog.js';
-import { createButton, createIconButton } from '/Prism/components/button.js';
-import { createCard } from '/Prism/components/card.js';
+import { Storage } from '../core/storage.js';
+import { ProjectFS } from '../core/project-fs.js';
+import { escapeHtml } from '../tools/dom.js';
+import { toast } from '../tools/toast.js';
+import { dialogPrompt, dialogConfirm } from '../components/dialog.js';
+import { createButton, createIconButton } from '../components/button.js';
+import { createCard } from '../components/card.js';
 
 export function renderRules() {
   const container = document.createElement('div');
@@ -86,9 +86,7 @@ function refreshList(container) {
   bindRules(body);
 }
 
-export function bindRules(container) {
-  // Всё привязано при создании
-}
+export function bindRules(container) {}
 
 function openRulesModal(profileName) {
   const rules = Storage.state.ruleProfiles[profileName] || [];
@@ -96,6 +94,7 @@ function openRulesModal(profileName) {
 
   const overlay = document.createElement('div');
   overlay.className = 'modal open';
+  overlay.dataset.dynamicModal = 'true';
   overlay.innerHTML = `
     <div class="modal-content">
       <div class="modal-header">
@@ -134,7 +133,7 @@ function openRulesModal(profileName) {
   document.body.appendChild(overlay);
 
   const close = () => overlay.remove();
-  const rulesContainer = document.getElementById('rulesListContainer');
+  const rulesContainer = overlay.querySelector('#rulesListContainer');
 
   const renderRulesList = () => {
     rulesContainer.innerHTML = rules.map((r, i) => `
@@ -159,16 +158,16 @@ function openRulesModal(profileName) {
   };
   bindRulesList();
 
-  document.getElementById('btnAddRuleInForm').onclick = () => {
+  overlay.querySelector('#btnAddRuleInForm').onclick = () => {
     rules.push({ text: 'Новое правило...', enabled: true });
     renderRulesList();
     bindRulesList();
   };
 
-  document.getElementById('btnCloseModal').onclick = close;
-  document.getElementById('btnCancel').onclick = close;
+  overlay.querySelector('#btnCloseModal').onclick = close;
+  overlay.querySelector('#btnCancel').onclick = close;
 
-  const setActiveBtn = document.getElementById('btnSetActive');
+  const setActiveBtn = overlay.querySelector('#btnSetActive');
   if (setActiveBtn) {
     setActiveBtn.onclick = () => {
       ProjectFS.active().ruleProfile = profileName;
@@ -179,8 +178,8 @@ function openRulesModal(profileName) {
     };
   }
 
-  document.getElementById('btnSave').onclick = () => {
-    const newName = document.getElementById('editProfileName').value.trim();
+  overlay.querySelector('#btnSave').onclick = () => {
+    const newName = overlay.querySelector('#editProfileName').value.trim();
     if (!newName) { toast('Название не может быть пустым', 'error'); return; }
 
     const updated = [];
@@ -197,9 +196,9 @@ function openRulesModal(profileName) {
       Storage.state.ruleProfiles[profileName] = updated;
     }
 
-    Storage.state.roles.architect = document.getElementById('roleArch').value;
-    Storage.state.roles.developer = document.getElementById('roleDev').value;
-    Storage.state.roles.universal = document.getElementById('roleSolo').value;
+    Storage.state.roles.architect = overlay.querySelector('#roleArch').value;
+    Storage.state.roles.developer = overlay.querySelector('#roleDev').value;
+    Storage.state.roles.universal = overlay.querySelector('#roleSolo').value;
 
     Storage.save();
     toast('Профиль сохранен', 'success');

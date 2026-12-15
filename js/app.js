@@ -2,19 +2,19 @@
 // ТОЧКА ВХОДА
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ChatStore } from '/Prism/core/chat-store.js';
-import { ProjectFS } from '/Prism/core/project-fs.js';
-import { getTheme, applyTheme, cycleTheme, THEME_LABEL } from '/Prism/tools/theme.js';
-import { $, escapeHtml } from '/Prism/tools/dom.js';
-import { toast } from '/Prism/tools/toast.js';
-import { renderIcons } from '/Prism/tools/icons.js';
-import { startVoiceInput } from '/Prism/tools/voice-input.js';
-import { dialogPrompt } from '/Prism/components/dialog.js';
-import { bindModalClose, openModal } from '/Prism/components/modal.js';
-import { ChatPage } from '/Prism/pages/chat.js';
-import { SettingsPage } from '/Prism/pages/settings.js';
-import { PreviewPage } from '/Prism/pages/preview.js';
+import { Storage } from '../core/storage.js';
+import { ChatStore } from '../core/chat-store.js';
+import { ProjectFS } from '../core/project-fs.js';
+import { getTheme, applyTheme, cycleTheme, THEME_LABEL } from '../tools/theme.js';
+import { $, escapeHtml } from '../tools/dom.js';
+import { toast } from '../tools/toast.js';
+import { renderIcons } from '../tools/icons.js';
+import { startVoiceInput } from '../tools/voice-input.js';
+import { dialogPrompt } from '../components/dialog.js';
+import { bindModalClose, openModal } from '../components/modal.js';
+import { ChatPage } from '../pages/chat.js';
+import { SettingsPage } from '../pages/settings.js';
+import { PreviewPage } from '../pages/preview.js';
 
 function init() {
   Storage.init();
@@ -98,7 +98,7 @@ function renderSidebar() {
       </div>`;
   });
 
-  listEl.innerHTML = html || '<div class="chat-empty">Ничего не найдено</div>';
+  listEl.innerHTML = html || '<div class="empty-state">Ничего не найдено</div>';
   renderIcons();
 
   listEl.querySelectorAll('.chat-item').forEach((el) => {
@@ -161,12 +161,12 @@ function openChatPopup(chatId, rect) {
       ChatStore.activeId = chatId;
       renderSidebar();
       ChatPage.renderAll();
-      import('/Prism/pages/files.js').then(({ renderFilesModal }) => {
+      import('../pages/files.js').then(({ renderFilesModal }) => {
         renderFilesModal(updateTopSelectors);
         openModal('filesModal');
       });
     } else if (action === 'delete') {
-      const { dialogConfirm } = await import('/Prism/components/dialog.js');
+      const { dialogConfirm } = await import('../components/dialog.js');
       if (!(await dialogConfirm(`Удалить чат «${chat.title}»?`, { danger: true, okText: 'Удалить' }))) return;
       ChatStore.remove(chatId);
       renderSidebar();
@@ -178,15 +178,11 @@ function openChatPopup(chatId, rect) {
 function openSidebar() {
   $('sidebar')?.classList.add('open');
   $('sidebarBackdrop')?.classList.add('open');
-  const openBtn = $('btnOpenSidebar');
-  if (openBtn) openBtn.style.display = 'none';
 }
 
 function closeSidebar() {
   $('sidebar')?.classList.remove('open');
   $('sidebarBackdrop')?.classList.remove('open');
-  const openBtn = $('btnOpenSidebar');
-  if (openBtn) openBtn.style.display = '';
 }
 
 function bindGlobalEvents() {
@@ -283,14 +279,18 @@ function bindGlobalEvents() {
   if (filesBtn) {
     filesBtn.onclick = () => {
       closeSidebar();
-      import('/Prism/pages/files.js').then(({ renderFilesModal }) => {
+      import('../pages/files.js').then(({ renderFilesModal }) => {
         renderFilesModal(updateTopSelectors);
         openModal('filesModal');
       }).catch(() => {
-        toast('Модалка файлов ещё не готова', 'error');
+        toast('Ошибка открытия файлов проекта', 'error');
       });
     };
   }
+
+  window.addEventListener('storage-error', (e) => {
+    toast(e.detail || 'Ошибка сохранения данных в память браузера', 'error', 4000);
+  });
 
   bindModalClose();
 }

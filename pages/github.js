@@ -2,14 +2,14 @@
 // ВКЛАДКА: GITHUB
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { pullRepoTree, pushWorkspaceAtomically } from '/Prism/services/github-sync.js';
-import { getBranchCommits, rollbackBranchTo } from '/Prism/services/github-history.js';
-import { escapeHtml } from '/Prism/tools/dom.js';
-import { toast } from '/Prism/tools/toast.js';
-import { dialogPrompt, dialogConfirm } from '/Prism/components/dialog.js';
-import { createCard } from '/Prism/components/card.js';
-import { createIconButton } from '/Prism/components/button.js';
+import { Storage } from '../core/storage.js';
+import { pullRepoTree, pushWorkspaceAtomically } from '../services/github-sync.js';
+import { getBranchCommits, rollbackBranchTo } from '../services/github-history.js';
+import { escapeHtml } from '../tools/dom.js';
+import { toast } from '../tools/toast.js';
+import { dialogPrompt, dialogConfirm } from '../components/dialog.js';
+import { createCard } from '../components/card.js';
+import { createIconButton } from '../components/button.js';
 
 let ghCommits = [];
 
@@ -20,7 +20,6 @@ export function renderGithub() {
   const gh = Storage.state.github;
   const isConnected = !!gh.token;
 
-  // Карточка подключения
   container.appendChild(createCard({
     title: 'Подключение к GitHub',
     subtitle: isConnected ? 'Токен установлен' : 'Токен не задан',
@@ -30,7 +29,6 @@ export function renderGithub() {
   }));
 
   if (isConnected) {
-    // Карточка репозитория
     container.appendChild(createCard({
       title: `Репозиторий: ${escapeHtml(gh.repo || 'не выбран')}`,
       subtitle: `Ветка: ${escapeHtml(gh.branch || 'main')} · Папка: ${escapeHtml(gh.rootPath || 'корень')}`,
@@ -39,9 +37,9 @@ export function renderGithub() {
       ]
     }));
 
-    // Кнопки действий
     const actionsGrid = document.createElement('div');
-    actionsGrid.className = 'github-actions-grid';
+    actionsGrid.className = 'row-group';
+    actionsGrid.style.marginTop = '10px';
     actionsGrid.innerHTML = `
       <button class="btn btn-sm" id="btnGhPull">📥 Pull в projects/</button>
       <button class="btn btn-sm btn-success" id="btnGhPush">☁️ Push из workspace/</button>
@@ -49,7 +47,6 @@ export function renderGithub() {
     `;
     container.appendChild(actionsGrid);
 
-    // История коммитов
     if (ghCommits.length) {
       const commitsList = document.createElement('div');
       commitsList.className = 'list';
@@ -166,6 +163,7 @@ function openGithubModal() {
 
   const overlay = document.createElement('div');
   overlay.className = 'modal open';
+  overlay.dataset.dynamicModal = 'true';
   overlay.innerHTML = `
     <div class="modal-content">
       <div class="modal-header">
@@ -201,15 +199,15 @@ function openGithubModal() {
 
   const close = () => overlay.remove();
 
-  document.getElementById('btnCloseModal').onclick = close;
-  document.getElementById('btnCancel').onclick = close;
+  overlay.querySelector('#btnCloseModal').onclick = close;
+  overlay.querySelector('#btnCancel').onclick = close;
 
-  document.getElementById('btnSave').onclick = () => {
-    Storage.state.github.token = document.getElementById('ghToken').value.trim();
-    Storage.state.github.repo = document.getElementById('ghRepo').value.trim();
-    Storage.state.github.branch = document.getElementById('ghBranch').value.trim() || 'main';
-    Storage.state.github.rootPath = document.getElementById('ghRootPath').value.trim();
-    Storage.state.github.autoPush = document.getElementById('ghAutoPush').checked;
+  overlay.querySelector('#btnSave').onclick = () => {
+    Storage.state.github.token = overlay.querySelector('#ghToken').value.trim();
+    Storage.state.github.repo = overlay.querySelector('#ghRepo').value.trim();
+    Storage.state.github.branch = overlay.querySelector('#ghBranch').value.trim() || 'main';
+    Storage.state.github.rootPath = overlay.querySelector('#ghRootPath').value.trim();
+    Storage.state.github.autoPush = overlay.querySelector('#ghAutoPush').checked;
     Storage.save();
     toast('Настройки GitHub сохранены', 'success');
     close();

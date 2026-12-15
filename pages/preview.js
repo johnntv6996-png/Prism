@@ -2,9 +2,9 @@
 // СТРАНИЦА: ПРЕДПРОСМОТР
 // ==========================================
 
-import { buildSandboxHtml } from '/Prism/tools/sandbox.js';
-import { $ } from '/Prism/tools/dom.js';
-import { openModal, closeModal } from '/Prism/components/modal.js';
+import { buildSandboxHtml } from '../tools/sandbox.js';
+import { $ } from '../tools/dom.js';
+import { openModal, closeModal } from '../components/modal.js';
 
 let lastPreviewError = '';
 

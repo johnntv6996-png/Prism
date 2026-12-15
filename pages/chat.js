@@ -2,17 +2,18 @@
 // СТРАНИЦА: ЧАТ
 // ==========================================
 
-import { Storage } from '/Prism/core/storage.js';
-import { ChatStore } from '/Prism/core/chat-store.js';
-import { callAI } from '/Prism/services/ai-client.js';
-import { pushWorkspaceAtomically } from '/Prism/services/github-sync.js';
-import { $, escapeHtml, copyToClipboard } from '/Prism/tools/dom.js';
-import { renderMarkdown } from '/Prism/tools/markdown.js';
-import { extractFiles, stripCodeBlocks } from '/Prism/tools/code-parser.js';
-import { buildDiffHtml } from '/Prism/tools/diff-engine.js';
-import { toast } from '/Prism/tools/toast.js';
-import { dialogConfirm } from '/Prism/components/dialog.js';
-import { openModal } from '/Prism/components/modal.js';
+import { Storage } from '../core/storage.js';
+import { ChatStore } from '../core/chat-store.js';
+import { ProjectFS } from '../core/project-fs.js';
+import { callAI } from '../services/ai-client.js';
+import { pushWorkspaceAtomically } from '../services/github-sync.js';
+import { $, escapeHtml, copyToClipboard } from '../tools/dom.js';
+import { renderMarkdown } from '../tools/markdown.js';
+import { extractFiles, stripCodeBlocks } from '../tools/code-parser.js';
+import { buildDiffHtml } from '../tools/diff-engine.js';
+import { toast } from '../tools/toast.js';
+import { dialogConfirm } from '../components/dialog.js';
+import { openModal } from '../components/modal.js';
 
 const STOP_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 
@@ -144,7 +145,6 @@ export const ChatPage = {
         this.renderAll();
         this.handleSend(t);
       };
-      card.querySelectorAll('.btn-retry').forEach((b) => b.remove());
     }
 
     files.forEach((f) => {
@@ -153,11 +153,11 @@ export const ChatPage = {
       fBox.className = 'file-card';
       fBox.innerHTML = `
         <div class="file-card-head">
-          <span>${escapeHtml(f.path)} <small class="muted">· ${lines} строк</small></span>
+          <span>${escapeHtml(f.path)} <small class="text-muted">· ${lines} строк</small></span>
           <div class="row-group">
             <button class="btn btn-sm btn-copy">Копировать</button>
             <button class="btn btn-sm btn-diff">Diff</button>
-            <button class="btn btn-sm btn-draft">В чат</button>
+            <button class="btn btn-sm btn-draft">В проект</button>
             <button class="btn btn-sm btn-success btn-approve">Утвердить</button>
           </div>
         </div>
@@ -179,7 +179,7 @@ export const ChatPage = {
       };
 
       fBox.querySelector('.btn-diff').onclick = () => {
-        const old = ChatStore.active().files?.[f.path]?.content || '';
+        const old = ProjectFS.active().files?.[f.path]?.content || ChatStore.active().files?.[f.path]?.content || '';
         $('diffBody').innerHTML = buildDiffHtml(old, f.content);
         openModal('diffModal');
       };
@@ -189,7 +189,8 @@ export const ChatPage = {
         if (!chat.files) chat.files = {};
         chat.files[f.path] = { content: f.content, selected: true };
         ChatStore.save();
-        toast(`Сохранено в файлы чата: ${f.path}`, 'success');
+        ProjectFS.saveToProject(f.path, f.content, true);
+        toast(`Сохранено в проект: ${f.path}`, 'success');
       };
 
       fBox.querySelector('.btn-approve').onclick = () =>
@@ -201,7 +202,8 @@ export const ChatPage = {
     if (files.length > 1) {
       const all = document.createElement('button');
       all.type = 'button';
-      all.className = 'btn btn-sm btn-success approve-all';
+      all.className = 'btn btn-sm btn-success';
+      all.style.marginTop = '8px';
       all.textContent = `Утвердить все (${files.length})`;
       all.onclick = () => this.approveFiles(files, msg.modelTitle || msg.title, `${files.length} файлов`);
       card.appendChild(all);
@@ -214,11 +216,22 @@ export const ChatPage = {
   async approveFiles(list, modelTitle, label) {
     const chat = ChatStore.active();
     if (!chat.files) chat.files = {};
+
     list.forEach((f) => {
       chat.files[f.path] = { content: f.content, selected: true };
+      ProjectFS.approveToWorkspace(f.path, f.content, modelTitle);
     });
     ChatStore.save();
-    toast(`Утверждено: ${label}`, 'success');
+    toast(`Утверждено в workspace: ${label}`, 'success');
+
+    if (Storage.state.github?.autoPush && Storage.state.github?.token && Storage.state.github?.repo) {
+      try {
+        const sha = await pushWorkspaceAtomically(`Auto-push: ${label}`);
+        toast(`GitHub Push выполнен [${sha}]`, 'success');
+      } catch (e) {
+        toast(`Ошибка авто-пуша: ${e.message}`, 'error');
+      }
+    }
   },
 
   setBusy(state, text) {
