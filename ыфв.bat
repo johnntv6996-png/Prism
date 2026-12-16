@@ -1,113 +1,48 @@
 @echo off
-chcp 65001 >nul
-echo Создание структуры проекта Prism...
+chcp 65001 > nul
 
-:: Корневые файлы
-echo. > index.html
-echo. > README.md
+echo Создание структуры папок Prism 2.0...
 
-:: CSS
 mkdir css 2>nul
-echo. > css\variables.css
-echo. > css\reset.css
-echo. > css\layout.css
+mkdir js\core 2>nul
+mkdir js\entities 2>nul
+mkdir js\adapters 2>nul
+mkdir js\strategies 2>nul
+mkdir js\engine 2>nul
+mkdir js\ui 2>nul
 
-:: Компоненты
-mkdir components 2>nul
+echo Создание пустых файлов...
 
-mkdir components\button 2>nul
-echo. > components\button\button.css
-echo. > components\button\button.js
+type nul > index.html
 
-mkdir components\input 2>nul
-echo. > components\input\input.css
-echo. > components\input\input.js
+type nul > css\variables.css
+type nul > css\layout.css
+type nul > css\components.css
 
-mkdir components\textarea 2>nul
-echo. > components\textarea\textarea.css
-echo. > components\textarea\textarea.js
+type nul > js\core\event-bus.js
+type nul > js\core\storage.js
+type nul > js\core\state.js
 
-mkdir components\select 2>nul
-echo. > components\select\select.css
-echo. > components\select\select.js
+type nul > js\entities\provider.js
+type nul > js\entities\agent.js
+type nul > js\entities\role.js
+type nul > js\entities\message.js
+type nul > js\entities\checkpoint.js
 
-mkdir components\modal 2>nul
-echo. > components\modal\modal.css
-echo. > components\modal\modal.js
+type nul > js\adapters\openai-adapter.js
 
-mkdir components\toast 2>nul
-echo. > components\toast\toast.css
-echo. > components\toast\toast.js
+type nul > js\strategies\routing-strategy.js
+type nul > js\strategies\limit-strategy.js
 
-mkdir components\card 2>nul
-echo. > components\card\card.css
-echo. > components\card\card.js
+type nul > js\engine\orchestrator.js
 
-mkdir components\tabs 2>nul
-echo. > components\tabs\tabs.css
-echo. > components\tabs\tabs.js
+type nul > js\ui\header-view.js
+type nul > js\ui\chat-view.js
+type nul > js\ui\sidebar-view.js
+type nul > js\ui\modals-view.js
 
-mkdir components\accordion 2>nul
-echo. > components\accordion\accordion.css
-echo. > components\accordion\accordion.js
-
-mkdir components\form-group 2>nul
-echo. > components\form-group\form-group.css
-echo. > components\form-group\form-group.js
-
-:: Страницы
-mkdir pages 2>nul
-
-mkdir pages\chat 2>nul
-echo. > pages\chat\chat.css
-echo. > pages\chat\chat.js
-
-mkdir pages\settings 2>nul
-echo. > pages\settings\settings.css
-echo. > pages\settings\settings.js
-echo. > pages\settings\providers.js
-echo. > pages\settings\rules.js
-echo. > pages\settings\github.js
-echo. > pages\settings\data.js
-
-mkdir pages\preview 2>nul
-echo. > pages\preview\preview.css
-echo. > pages\preview\preview.js
-
-:: Сервисы
-mkdir services 2>nul
-echo. > services\ai-client.js
-echo. > services\github-core.js
-echo. > services\github-sync.js
-echo. > services\github-history.js
-echo. > services\model-loader.js
-echo. > services\proxy-helper.js
-echo. > services\key-rotator.js
-
-:: Ядро
-mkdir core 2>nul
-echo. > core\storage.js
-echo. > core\chat-store.js
-echo. > core\project-fs.js
-echo. > core\presets.js
-
-:: JS
-mkdir js 2>nul
-echo. > js\app.js
-
-:: Утилиты
-mkdir tools 2>nul
-echo. > tools\sandbox.js
-echo. > tools\code-parser.js
-echo. > tools\diff-engine.js
-echo. > tools\voice-input.js
-echo. > tools\markdown.js
-echo. > tools\highlight.js
-echo. > tools\dom.js
-echo. > tools\icons.js
-echo. > tools\theme.js
+type nul > js\main.js
 
 echo.
-echo ✅ Структура создана успешно!
-echo.
+echo Готово! Все папки и файлы успешно созданы.
 pause
