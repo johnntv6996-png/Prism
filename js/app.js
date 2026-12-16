@@ -1,3 +1,252 @@
+// ==========================================
+// ТОЧКА ВХОДА (ADAPTIVE WORKSPACE)
+// ==========================================
+
+import { Storage } from '../core/storage.js';
+import { ChatStore } from '../core/chat-store.js';
+import { ProjectFS } from '../core/project-fs.js';
+import { Capabilities } from '../core/capabilities.js';
+import { getTheme, applyTheme, cycleTheme, THEME_LABEL } from '../tools/theme.js';
+import { $, escapeHtml } from '../tools/dom.js';
+import { toast } from '../tools/toast.js';
+import { renderIcons } from '../tools/icons.js';
+import { startVoiceInput } from '../tools/voice-input.js';
+import { dialogPrompt, dialogConfirm } from '../components/dialog.js';
+import { bindModalClose, openModal, closeModal } from '../components/modal.js';
+import { ChatPage } from '../pages/chat.js';
+import { SettingsPage } from '../pages/settings.js';
+
+function updateFilesBadge() {
+  const proj = ProjectFS.active();
+  const files = Object.values(proj.files || {});
+  const selectedCount = files.filter(f => f.selected).length;
+
+  const topBadge = $('filesCountBadge');
+  if (topBadge) {
+    topBadge.textContent = files.length ? `Файлы (${selectedCount}/${files.length})` : 'Файлы';
+  }
+
+  const pill = $('activeFilesPill');
+  if (pill) {
+    if (selectedCount > 0) {
+      pill.style.display = 'inline-flex';
+      pill.textContent = `📎 ${selectedCount} в контексте`;
+    } else {
+      pill.style.display = 'none';
+    }
+  }
+}
+
+function syncCapabilitiesUI() {
+  const union = Capabilities.getActiveUnion();
+  const popup = $('composerPopup');
+  const pillsHost = $('activeCapsPills');
+
+  if (popup) {
+    let capItems = '';
+    if (union.includes('thinking')) {
+      const on = Capabilities.activeToggles.thinking;
+      capItems += `<button type="button" data-cap-toggle="thinking">🧠 Глубокое мышление: <b>${on ? 'ВКЛ' : 'ВЫКЛ'}</b></button>`;
+    }
+    if (union.includes('webSearch')) {
+      const on = Capabilities.activeToggles.webSearch;
+      capItems += `<button type="button" data-cap-toggle="webSearch">🌐 Веб-поиск: <b>${on ? 'ВКЛ' : 'ВЫКЛ'}</b></button>`;
+    }
+
+    popup.innerHTML = `
+      <button type="button" data-cact="attach">📎 Прикрепить файл</button>
+      <button type="button" data-cact="files">📂 Файлы проекта</button>
+      <button type="button" data-cact="instr">📝 Инструкции проекта</button>
+      ${capItems}
+      <button type="button" data-cact="clear" class="danger">🧹 Очистить текст</button>
+    `;
+  }
+
+  if (pillsHost) {
+    const activePills = new Array();
+    if (Capabilities.activeToggles.thinking && union.includes('thinking')) {
+      activePills.push(`<span class="ctx-pill" data-cap-off="thinking">🧠 Мышление ✕</span>`);
+    }
+    if (Capabilities.activeToggles.webSearch && union.includes('webSearch')) {
+      activePills.push(`<span class="ctx-pill" data-cap-off="webSearch">🌐 Поиск ✕</span>`);
+    }
+    pillsHost.innerHTML = activePills.join('');
+    pillsHost.querySelectorAll('[data-cap-off]').forEach(el => {
+      el.onclick = () => {
+        Capabilities.toggleRuntimeFlag(el.dataset.capOff);
+        syncCapabilitiesUI();
+      };
+    });
+  }
+}
+
+function updateProjectSelector() {
+  const sel = $('projectSelect');
+  if (!sel) return;
+  const names = ProjectFS.listNames();
+  sel.innerHTML = names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
+  sel.value = Storage.state.activeProject;
+}
+
+function init() {
+  Storage.init();
+  ChatStore.init();
+  ProjectFS.ensure(Storage.state.activeProject);
+
+  applyTheme(getTheme());
+  const themeLabel = $('themeLabel');
+  if (themeLabel) themeLabel.textContent = THEME_LABEL[getTheme()];
+
+  renderIcons();
+
+  ChatPage.init();
+  SettingsPage.init();
+
+  bindGlobalEvents();
+  updateProjectSelector();
+  updateTopSelectors();
+  updateFilesBadge();
+  syncCapabilitiesUI();
+  ChatPage.renderAll();
+  renderSidebar();
+
+  window.__chatPage = ChatPage;
+  window.__updateTopSelectors = updateTopSelectors;
+  window.__updateFilesBadge = updateFilesBadge;
+  window.__syncCapabilitiesUI = syncCapabilitiesUI;
+  window.__prismReady = true;
+
+  if (!Storage.state.models.length) {
+    toast('Добавьте провайдера и загрузите модели в Настройках', 'info', 5000);
+  }
+}
+
+function updateTopSelectors() {
+  const prevPrimary = $('primaryModel')?.value || '';
+  const prevDev = $('devModel')?.value || '';
+
+  const modelOpts = Storage.state.models.length
+    ? Storage.state.models.map((m) => {
+        const prov = Storage.state.providers.find(p => p.id === m.providerId);
+        return `<option value="${m.id}">${escapeHtml(m.name)} (${escapeHtml(prov?.title || '?')})</option>`;
+      }).join('')
+    : '<option value="">Нет добавленных моделей</option>';
+
+  const primaryModel = $('primaryModel');
+  const devModel = $('devModel');
+  if (primaryModel) primaryModel.innerHTML = modelOpts;
+  if (devModel) devModel.innerHTML = modelOpts;
+
+  if (Storage.state.models.some(m => m.id === prevPrimary)) primaryModel.value = prevPrimary;
+  if (Storage.state.models.some(m => m.id === prevDev)) devModel.value = prevDev;
+  else if (Storage.state.models.length > 1 && devModel) devModel.selectedIndex = 1;
+}
+
+function findChatMatch(chat, q) {
+  if (!q) return { matched: true, snippet: '' };
+  if (chat.title.toLowerCase().includes(q)) return { matched: true, snippet: '' };
+
+  const msgs = chat.messages || new Array();
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const text = String(msgs.at(i).text || '');
+    const idx = text.toLowerCase().indexOf(q);
+    if (idx !== -1) {
+      const start = Math.max(0, idx - 18);
+      const end = Math.min(text.length, idx + q.length + 32);
+      const raw = (start > 0 ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ') + (end < text.length ? '…' : '');
+      return { matched: true, snippet: raw };
+    }
+  }
+  return { matched: false, snippet: '' };
+}
+
+function exportChatToTxt(chat) {
+  const msgs = chat.messages || new Array();
+  if (!msgs.length) {
+    toast('В этом чате пока нет сообщений', 'error');
+    return;
+  }
+  const header = `ПРОЕКТ: ${Storage.state.activeProject}\nЧАТ: ${chat.title}\nЭКСПОРТИРОВАНО: ${new Date().toLocaleString('ru-RU')}\n${'='.repeat(50)}\n\n`;
+  const body = msgs.map(m => `[${m.time || ''}] ${m.title || m.roleClass}:\n${m.text}`).join(`\n\n${'-'.repeat(40)}\n\n`);
+  const blob = new Blob(new Array(header + body), { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const safeTitle = String(chat.title || 'chat').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+  a.download = `${safeTitle}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
+  toast('Чат экспортирован в .txt', 'success');
+}
+
+function renderSidebar() {
+  const listEl = $('chatList');
+  if (!listEl) return;
+
+  const q = String($('chatSearch')?.value || '').trim().toLowerCase();
+  const projectChats = ChatStore.forProject(Storage.state.activeProject);
+  const entries = new Array();
+  for (const c of projectChats) {
+    const res = findChatMatch(c, q);
+    if (res.matched) entries.push({ chat: c, snippet: res.snippet });
+  }
+
+  let html = '';
+  let lastGroup = '';
+
+  const groupLabel = (chat) => {
+    const ts = Number(String(chat.id).replace('chat_', '')) || 0;
+    const startToday = new Date().setHours(0, 0, 0, 0);
+    const day = 86400000;
+    if (ts >= startToday) return 'Сегодня';
+    if (ts >= startToday - day) return 'Вчера';
+    if (ts >= startToday - 6 * day) return 'На этой неделе';
+    return 'Ранее';
+  };
+
+  entries.forEach(({ chat: c, snippet }) => {
+    const g = groupLabel(c);
+    if (g !== lastGroup) {
+      html += `<div class="chat-group">${g}</div>`;
+      lastGroup = g;
+    }
+    const sub = snippet
+      ? `<div class="text-muted" style="font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:2px;">${escapeHtml(snippet)}</div>`
+      : '';
+    html += `
+      <div class="chat-item ${c.id === ChatStore.activeId ? 'active' : ''}" data-id="${c.id}">
+        <div style="flex:1; min-width:0;">
+          <div class="chat-item-title">${escapeHtml(c.title)}</div>
+          ${sub}
+        </div>
+        <button class="chat-more-btn" data-more="${c.id}" title="Действия">⋯</button>
+      </div>`;
+  });
+
+  listEl.innerHTML = html || '<div class="empty-state">Ничего не найдено</div>';
+  renderIcons();
+
+  listEl.querySelectorAll('.chat-item').forEach((el) => {
+    el.onclick = (e) => {
+      if (e.target.closest('.chat-more-btn')) return;
+      ChatStore.activeId = el.dataset.id;
+      renderSidebar();
+      ChatPage.renderAll();
+      if (window.innerWidth <= 768) closeSidebar();
+    };
+  });
+
+  listEl.querySelectorAll('.chat-more-btn').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const id = btn.dataset.more;
+      const rect = btn.getBoundingClientRect();
+      openChatPopup(id, rect);
+    };
+  });
+}
+
 function openChatPopup(chatId, rect) {
   const popup = document.getElementById('chatPopup');
   if (!popup) return;
@@ -325,3 +574,4 @@ function bindGlobalEvents() {
 }
 
 init();
+
