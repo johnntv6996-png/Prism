@@ -18,12 +18,10 @@ function buildSystemPrompt(roleKey, provider) {
 
   let prompt = baseRole;
 
-  // Инструкции активного Проекта (эмуляция Projects для любого ИИ)
   if (proj.instructions && proj.instructions.trim()) {
     prompt += `\n\n=== ИНСТРУКЦИИ ПРОЕКТА «${proj.name || Storage.state.activeProject}» ===\n${proj.instructions.trim()}`;
   }
 
-  // Информация о композитных возможностях среды Prism
   const union = Capabilities.getActiveUnion().map(id => CAPABILITY_DEFS[id]?.label).filter(Boolean);
   if (union.length) {
     prompt += `\n\n=== СРЕДА PRISM (ДОСТУПНЫЕ ИНСТРУМЕНТЫ ОБЪЕДИНЁННЫХ ИИ) ===\n${union.join(', ')}. Все модели в этом проекте видят общие файлы и изменения друг друга.`;
@@ -63,6 +61,13 @@ function abortError(partial) {
   e.name = 'AbortError';
   e.partial = partial || '';
   return e;
+}
+
+function translateApiError(raw) {
+  if (raw.includes('余额不足') || raw.includes('无可用资源包')) {
+    return 'Недостаточно средств на балансе или неверный тип API (попробуйте переключить шаблон провайдера на «Z.ai (Coding Plan)» в Настройках)';
+  }
+  return raw;
 }
 
 async function readStream(res, onDelta) {
@@ -138,6 +143,8 @@ export async function callAI(modelId, roleKey, history, onStatus, opts = {}) {
           const parsed = JSON.parse(errText);
           cleanErr = parsed.error?.message || parsed.message || cleanErr;
         } catch {}
+
+        cleanErr = translateApiError(cleanErr);
 
         if (res.status === 400) {
           throw new Error(`Ошибка параметров (400): ${cleanErr}`);

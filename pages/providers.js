@@ -116,7 +116,6 @@ function renderProviderItem(p) {
 }
 
 export function bindProviders(container) {}
-
 function openProviderModal(provider) {
   const isNew = !provider;
   const p = provider ? structuredClone(provider) : {
@@ -131,16 +130,16 @@ function openProviderModal(provider) {
   let selectedSet = new Set(fetchedPool);
   let modelFilter = '';
 
-  const presetButtons = isNew ? `
+  const presetButtons = `
     <div class="form-group">
-      <label class="form-label">Быстрый шаблон ИИ-провайдера</label>
+      <label class="form-label">Быстрый выбор пресета (заполнит правильный Base URL)</label>
       <div class="row-group" id="presetChips">
         ${Object.entries(PROVIDER_PRESETS).filter(([k]) => k !== 'empty').map(([key, pr]) =>
           `<button type="button" class="btn btn-sm" data-preset="${key}">${escapeHtml(pr.title)}</button>`
         ).join('')}
       </div>
     </div>
-  ` : '';
+  `;
 
   const capCheckboxes = Object.values(CAPABILITY_DEFS).map(c => `
     <label class="list-item" style="cursor:pointer; padding:8px 12px;">
@@ -193,8 +192,12 @@ function openProviderModal(provider) {
               <button type="button" class="btn btn-sm btn-danger" id="btnClearModels">Очистить</button>
             </div>
           </div>
-          <input type="search" class="input" id="inpModelSearch" placeholder="Фильтр по названию модели..." style="margin-top:6px;" />
-          <div id="modelsContainer" class="list" style="margin-top:6px; max-height:200px; overflow-y:auto;"></div>
+          <div class="row-group" style="flex-wrap:nowrap; margin-top:6px;">
+            <input type="text" class="input" id="inpManualModel" placeholder="Добавить модель вручную (напр. glm-4.7)" style="flex:1;" />
+            <button type="button" class="btn btn-sm" id="btnAddManualModel">+ Добавить</button>
+          </div>
+          <input type="search" class="input" id="inpModelSearch" placeholder="Фильтр по списку моделей..." style="margin-top:6px;" />
+          <div id="modelsContainer" class="list" style="margin-top:6px; max-height:190px; overflow-y:auto;"></div>
         </div>
       </div>
       <div class="modal-footer">
@@ -221,7 +224,7 @@ function openProviderModal(provider) {
       overlay.querySelectorAll('.chk-cap').forEach(chk => {
         chk.checked = !!pr.capabilities?.[chk.dataset.cap];
       });
-      toast(`Шаблон «${pr.title}» и его возможности применены`);
+      toast(`Применён шаблон: ${pr.title}`);
     };
   }
 
@@ -234,7 +237,7 @@ function openProviderModal(provider) {
     const visible = fetchedPool.filter(name => !q || name.toLowerCase().includes(q));
 
     if (!visible.length) {
-      modelsContainer.innerHTML = `<p class="text-muted" style="font-size:12px; padding:8px;">${fetchedPool.length ? 'Ничего не найдено' : 'Нажмите «Загрузить с API», чтобы получить список моделей'}</p>`;
+      modelsContainer.innerHTML = `<p class="text-muted" style="font-size:12px; padding:8px;">${fetchedPool.length ? 'Ничего не найдено' : 'Загрузите модели с API или впишите название вручную выше'}</p>`;
       return;
     }
 
@@ -254,6 +257,17 @@ function openProviderModal(provider) {
     });
   };
   renderModels();
+
+  const manualInp = overlay.querySelector('#inpManualModel');
+  overlay.querySelector('#btnAddManualModel').onclick = () => {
+    const name = manualInp.value.trim();
+    if (!name) return;
+    if (!fetchedPool.includes(name)) fetchedPool.unshift(name);
+    selectedSet.add(name);
+    manualInp.value = '';
+    renderModels();
+    toast(`Модель «${name}» добавлена`, 'success');
+  };
 
   overlay.querySelector('#inpModelSearch').oninput = (e) => {
     modelFilter = e.target.value;
@@ -318,24 +332,21 @@ function openProviderModal(provider) {
 
     const existing = Storage.state.providers.find(x => x.id === p.id);
     if (!existing) {
-      Storage.state.providers.push({ id: p.id, title, baseUrl, apiKeys, enabled, useProxy, capabilities, customHeaders: '' });
-    } else {
-      Object.assign(existing, { title, baseUrl, apiKeys, enabled, useProxy, capabilities });
-    }
-
-    Storage.state.models = Storage.state.models.filter(m => m.providerId !== p.id);
-    Array.from(selectedSet).forEach((modelName, idx) => {
-      Storage.state.models.push({
-        id: `model_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
-        name: modelName,
-        providerId: p.id
-      });
-    });
-
-    Storage.save();
-    toast('Провайдер и его возможности подключены к Prism', 'success');
-    close();
-    refreshProvidersTab();
-  };
+Storage.state.providers.push({ id: p.id, title, baseUrl, apiKeys, enabled, useProxy, capabilities, customHeaders: '' });
+} else {
+Object.assign(existing, { title, baseUrl, apiKeys, enabled, useProxy, capabilities });
 }
-
+Storage.state.models = Storage.state.models.filter(m => m.providerId !== p.id);
+Array.from(selectedSet).forEach((modelName, idx) => {
+Storage.state.models.push({
+id: model_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)},
+name: modelName,
+providerId: p.id
+});
+});
+Storage.save();
+toast('Провайдер и модели сохранены', 'success');
+close();
+refreshProvidersTab();
+};
+}

@@ -2,10 +2,24 @@
 // ШАБЛОНЫ ПРОВАЙДЕРОВ И НАЧАЛЬНЫЕ НАСТРОЙКИ
 // ==========================================
 
+const H = 'https://';
+
 export const PROVIDER_PRESETS = {
   zai: {
-    title: 'Z.ai (GLM)',
-    baseUrl: 'https://z.ai',
+    title: 'Z.ai (Обычный API)',
+    baseUrl: H + 'api.z.ai/api/paas/v4',
+    useProxy: true,
+    capabilities: {
+      thinking: true,
+      webSearch: true,
+      vision: false,
+      codeArtifacts: true,
+      longContext: true
+    }
+  },
+  zaiCoding: {
+    title: 'Z.ai (Coding Plan)',
+    baseUrl: H + 'api.z.ai/api/coding/paas/v4',
     useProxy: true,
     capabilities: {
       thinking: true,
@@ -17,7 +31,7 @@ export const PROVIDER_PRESETS = {
   },
   gemini: {
     title: 'Google Gemini',
-    baseUrl: 'https://googleapis.com',
+    baseUrl: H + 'https://googleapis.com',
     useProxy: false,
     capabilities: {
       thinking: true,
@@ -29,7 +43,7 @@ export const PROVIDER_PRESETS = {
   },
   openrouter: {
     title: 'OpenRouter',
-    baseUrl: 'https://openrouter.ai',
+    baseUrl: H + 'openrouter.ai/api/v1',
     useProxy: false,
     capabilities: {
       thinking: true,
@@ -41,7 +55,7 @@ export const PROVIDER_PRESETS = {
   },
   groq: {
     title: 'Groq Cloud',
-    baseUrl: 'https://groq.com',
+    baseUrl: H + 'https://groq.com',
     useProxy: false,
     capabilities: {
       thinking: false,
@@ -66,10 +80,10 @@ export const PROVIDER_PRESETS = {
 };
 
 export const DEFAULT_ROLES = {
-  architect: `Ты — Системный Архитектор в едином рабочем пространстве Prism. Твоя задача — анализировать общие файлы проекта, выявлять слабые места и составлять чёткое техническое задание (ТЗ) для Разработчика или оппонента. Не пиши полный код без необходимости, фокусируйся на структуре и логике.`,
+  architect: `Ты — Системный Архитектор в едином рабочем пространстве Prism. Твоя задача — анализировать общие файлы проекта, выявлять слабые места и составлять чёткое техническое задание (ТЗ) для Разработчика или оппонента. Не пиши полный код без необходимости, фокусисируйся на структуре и логике.`,
   developer: `Ты — Ведущий Разработчик в едином рабочем пространстве Prism. Пиши чистый, готовый к запуску код строго по ТЗ и правилам проекта. Каждый новый или изменённый файл оформляй строго по шаблону:\n### ФАЙЛ: путь/к/файлу.ext\n\`\`\`язык\nкод файла\n\`\`\``,
   universal: `Ты — универсальный ИИ-ассистент в рабочем пространстве Prism. Отвечай чётко, по делу и на русском языке. Если создаёшь или изменяешь файлы проекта, оформляй каждый файл строго по шаблону:\n### ФАЙЛ: путь/к/файлу.ext\n\`\`\`язык\nкод файла\n\`\`\``,
-  opponent: `Ты — независимый Критик и Оппонент в рабочем пространстве Prism. Твоя задача — конструктивно оспорить позицию собеседника, найти скрытые уязвимости в его архитектуре или коде проекта и предложить более сильное альтернативное решение.`
+  opponent: `Ты — независимый Критик и Оппонент в едином рабочем пространстве Prism. Твоя задача — конструктивно оспорить позицию собеседника, найти скрытые уязвимости в его архитектуре или коде проекта и предложить более сильное альтернативное решение.`
 };
 
 export const DEFAULT_RULE_PROFILES = {
