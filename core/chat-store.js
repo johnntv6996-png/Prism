@@ -1,6 +1,8 @@
 // ==========================================
-// ХРАНИЛИЩЕ ЧАТОВ
+// ХРАНИЛИЩЕ ЧАТОВ (С ПРИВЯЗКОЙ К ПРОЕКТАМ)
 // ==========================================
+
+import { Storage } from './storage.js';
 
 const CHATS_KEY = 'prism_chats_v1';
 
@@ -10,102 +12,123 @@ export const ChatStore = {
 
   init() {
     try {
-      this.chats = JSON.parse(localStorage.getItem(CHATS_KEY) || '[]');
-    } catch {
-      this.chats = [];
+      const raw = localStorage.getItem(CHATS_KEY);
+      if (raw) {
+        const data = JSON.parse(raw);
+        this.chats = Array.isArray(data.chats) ? data.chats : [];
+        this.activeId = data.activeId || null;
+      }
+    } catch (e) {
+      console.warn('Ошибка чтения чатов:', e);
     }
-    this.chats.forEach((c) => {
-      if (!c.files) c.files = {};
+
+    const activeProj = Storage.state?.activeProject || 'Мой проект';
+    this.chats.forEach(c => {
+      if (!c.project) c.project = activeProj;
     });
-    if (!this.chats.length) this.create();
-    else this.activeId = this.chats[0].id;
-    this.save();
+
+    if (!this.forProject(activeProj).length) {
+      this.create('Новый чат', activeProj);
+    } else if (!this.chats.some((c) => c.id === this.activeId && c.project === activeProj)) {
+      this.activeId = this.forProject(activeProj)[0].id;
+    }
+  },
+
+  forProject(projectName) {
+    const p = projectName || Storage.state?.activeProject || 'Мой проект';
+    return this.chats.filter((c) => (c.project || p) === p);
   },
 
   save() {
     try {
-      localStorage.setItem(CHATS_KEY, JSON.stringify(this.chats));
+      localStorage.setItem(CHATS_KEY, JSON.stringify({
+        chats: this.chats,
+        activeId: this.activeId
+      }));
     } catch (e) {
-      window.dispatchEvent(new CustomEvent('storage-error', { detail: e }));
+      console.error('Ошибка сохранения чатов:', e);
     }
   },
 
-  active() {
-    return this.chats.find((c) => c.id === this.activeId) || this.chats[0];
-  },
-
-  create() {
-    const id = 'chat_' + Date.now();
-    this.chats.unshift({
-      id,
-      title: 'Новый чат',
-      messages: [],
-      history: [],
-      files: {}
-    });
+  create(title = 'Новый чат', project = null) {
+    const p = project || Storage.state?.activeProject || 'Мой проект';
+    const id = 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
+    const chat = { id, project: p, title, messages: [], history: [], files: {} };
+    this.chats.unshift(chat);
     this.activeId = id;
     this.save();
-    return id;
+    return chat;
   },
 
-  remove(id) {
-    this.chats = this.chats.filter((c) => c.id !== id);
-    if (!this.chats.length) this.create();
-    else if (this.activeId === id) this.activeId = this.chats[0].id;
-    this.save();
+  active() {
+    const p = Storage.state?.activeProject || 'Мой проект';
+    let c = this.chats.find((x) => x.id === this.activeId && (x.project || p) === p);
+    if (!c) {
+      const list = this.forProject(p);
+      c = list[0] || this.create('Новый чат', p);
+      this.activeId = c.id;
+    }
+    return c;
   },
 
   rename(id, title) {
-    const chat = this.chats.find((c) => c.id === id);
-    if (chat && title && title.trim()) {
-      chat.title = title.trim().slice(0, 60);
+    const c = this.chats.find((x) => x.id === id);
+    if (c && title.trim()) {
+      c.title = title.trim();
       this.save();
     }
   },
 
+  remove(id) {
+    const p = Storage.state?.activeProject || 'Мой проект';
+    this.chats = this.chats.filter((x) => x.id !== id);
+    const projChats = this.forProject(p);
+    if (!projChats.length) {
+      this.create('Новый чат', p);
+    } else if (this.activeId === id) {
+      this.activeId = projChats[0].id;
+    }
+    this.save();
+  },
+
   addMessage(roleClass, title, text, modelTitle = '', group = '') {
-    const chat = this.active();
+    const c = this.active();
     const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-    const msg = { roleClass, title, text, modelTitle, time };
-    if (group) msg.group = group;
-    chat.messages.push(msg);
-    if (roleClass === 'user' && chat.title === 'Новый чат') {
-      chat.title = text.slice(0, 30) + (text.length > 30 ? '...' : '');
+    const msg = { roleClass, title, text, modelTitle, group, time };
+    c.messages.push(msg);
+
+    if (roleClass === 'user' && c.title === 'Новый чат') {
+      c.title = text.slice(0, 36) + (text.length > 36 ? '...' : '');
     }
     this.save();
     return msg;
   },
 
   removeMessage(msg) {
-    const chat = this.active();
-    chat.messages = chat.messages.filter((m) => m !== msg);
-    this.save();
+    const c = this.active();
+    const i = c.messages.indexOf(msg);
+    if (i >= 0) {
+      c.messages.splice(i, 1);
+      this.save();
+    }
   },
 
   rewindToLastUser() {
-    const chat = this.active();
-    let mi = -1;
-    for (let i = chat.messages.length - 1; i >= 0; i--) {
-      if (chat.messages[i].roleClass === 'user') { mi = i; break; }
-    }
-    if (mi < 0) return null;
-    const text = chat.messages[mi].text;
-    chat.messages = chat.messages.slice(0, mi);
-    let hi = -1;
-    for (let i = chat.history.length - 1; i >= 0; i--) {
-      if (chat.history[i].startsWith('ПОЛЬЗОВАТЕЛЬ:')) { hi = i; break; }
-    }
-    if (hi >= 0) chat.history = chat.history.slice(0, hi);
+    const c = this.active();
+    const ui = c.messages.map((m) => m.roleClass).lastIndexOf('user');
+    if (ui < 0) return null;
+    const text = c.messages[ui].text;
+    c.messages = c.messages.slice(0, ui);
+    const hi = c.history.findLastIndex((h) => h.startsWith('ПОЛЬЗОВАТЕЛЬ:'));
+    if (hi >= 0) c.history = c.history.slice(0, hi);
     this.save();
     return text;
   },
 
-  pushContext(line) {
-    const chat = this.active();
-    chat.history.push(line);
-    if (chat.history.length > 8) {
-      chat.history = [chat.history[0], ...chat.history.slice(-7)];
-    }
+  pushContext(entry) {
+    const c = this.active();
+    c.history.push(entry);
+    if (c.history.length > 24) c.history.shift();
     this.save();
   }
 };

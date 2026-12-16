@@ -1,5 +1,5 @@
 // ==========================================
-// СТРАНИЦА: ЧАТ (GEMINI STYLE)
+// СТРАНИЦА: ЧАТ (ADAPTIVE MULTI-AI WORKSPACE)
 // ==========================================
 
 import { Storage } from '../core/storage.js';
@@ -19,7 +19,7 @@ const STOP_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6
 
 const PRISM_AVATAR = `
   <div class="msg-avatar" style="background:var(--accent-soft);">
-    <svg width="18" height="18" viewBox="0 0 28 28" fill="none" xmlns="http://w3.org">
+    <svg width="18" height="18" viewBox="0 0 28 28" fill="none">
       <polygon points="14,2 26,23 2,23" stroke="var(--accent)" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
       <line x1="14" y1="2" x2="14" y2="23" stroke="var(--accent-2)" stroke-width="1.8"/>
     </svg>
@@ -72,7 +72,8 @@ export const ChatPage = {
   renderWelcome() {
     const area = $('chatArea');
     if (!area) return;
-    const presets = Storage.state.presets || [];
+    const presets = Storage.state.presets || new Array();
+    const projName = Storage.state.activeProject || 'Мой проект';
     const cardsHtml = presets.map((p, i) => `
       <button type="button" class="starter-card" data-starter="${i}">
         <span class="starter-card-title">${escapeHtml(p.label)}</span>
@@ -84,7 +85,7 @@ export const ChatPage = {
       <div class="welcome-hero">
         <div class="welcome-heading">
           <div class="welcome-hi">Привет.</div>
-          <div class="welcome-sub">Чем могу помочь?</div>
+          <div class="welcome-sub">Проект: ${escapeHtml(projName)}</div>
         </div>
         ${cardsHtml ? `<div class="starter-grid">${cardsHtml}</div>` : ''}
       </div>
@@ -94,8 +95,8 @@ export const ChatPage = {
       btn.onclick = () => {
         const idx = Number(btn.dataset.starter);
         const input = $('promptInput');
-        if (input && presets[idx]) {
-          input.value = presets[idx].text;
+        if (input && presets.at(idx)) {
+          input.value = presets.at(idx).text;
           input.dispatchEvent(new Event('input'));
           input.focus();
         }
@@ -153,6 +154,7 @@ export const ChatPage = {
       }
     };
   },
+
   append(msg, silent = false) {
     const hero = $('chatArea')?.querySelector('.welcome-hero');
     if (hero) hero.remove();
@@ -162,7 +164,7 @@ export const ChatPage = {
     const card = document.createElement('div');
     card.className = `msg ${msg.roleClass}`;
 
-    const files = isUser ? [] : extractFiles(msg.text);
+    const files = isUser ? new Array() : extractFiles(msg.text);
     const cleanText = isUser ? msg.text : stripCodeBlocks(msg.text);
 
     const bodyHtml = isUser
@@ -254,7 +256,7 @@ export const ChatPage = {
       };
 
       fBox.querySelector('.btn-approve').onclick = () =>
-        this.approveFiles([f], msg.modelTitle || msg.title, f.path);
+        this.approveFiles(new Array(f), msg.modelTitle || msg.title, f.path);
 
       mainCol.appendChild(fBox);
     });
@@ -374,6 +376,20 @@ export const ChatPage = {
         if (statusEl) statusEl.textContent = `⏳ Разработчик (${devModel.name})...`;
         const devReply = await run(devId, 'developer', `Разработчик: ${devModel.name}`, 'developer', 'РАЗРАБОТЧИК');
         emit(cur, devReply);
+      } else if (mode === 'opponents') {
+        const m1Id = $('primaryModel').value;
+        const m2Id = $('devModel').value;
+        const m1 = Storage.state.models.find(m => m.id === m1Id);
+        const m2 = Storage.state.models.find(m => m.id === m2Id);
+        if (!m1 || !m2) throw new Error('Выберите две модели для режима «Оппоненты».');
+
+        if (statusEl) statusEl.textContent = `⏳ Позиция: ${m1.name}...`;
+        const r1 = await run(m1Id, 'universal', `Позиция (${m1.name})`, 'developer', `ОППОНЕНТ 1 (${m1.name})`);
+        emit(cur, r1);
+
+        if (statusEl) statusEl.textContent = `⏳ Критика: ${m2.name}...`;
+        const r2 = await run(m2Id, 'opponent', `Оппонент (${m2.name})`, 'architect', `ОППОНЕНТ 2 (${m2.name})`);
+        emit(cur, r2);
       } else if (mode === 'compare') {
         const models = Storage.state.models;
         if (!models.length) throw new Error('Добавьте модели в настройках.');
@@ -383,7 +399,7 @@ export const ChatPage = {
         await Promise.all(
           models.map(async (m) => {
             try {
-              const ans = await callAI(m.id, 'universal', [`ЗАПРОС: ${text}`], null, { signal });
+              const ans = await callAI(m.id, 'universal', new Array(`ЗАПРОС: ${text}`), null, { signal });
               this.append(ChatStore.addMessage('developer', m.name, ans, m.name, group));
             } catch (e) {
               if (e.name === 'AbortError') return;
@@ -414,3 +430,4 @@ export const ChatPage = {
 };
 
 window.__chatPage = ChatPage;
+

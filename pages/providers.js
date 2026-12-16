@@ -1,9 +1,10 @@
 // ==========================================
-// ВКЛАДКА: ПРОВАЙДЕРЫ
+// ВКЛАДКА: ПРОВАЙДЕРЫ И ИХ ВОЗМОЖНОСТИ
 // ==========================================
 
 import { Storage } from '../core/storage.js';
 import { PROVIDER_PRESETS } from '../core/presets.js';
+import { CAPABILITY_DEFS } from '../core/capabilities.js';
 import { KeyRotator } from '../services/key-rotator.js';
 import { fetchModelsList, pingProviderKeys } from '../services/model-loader.js';
 import { escapeHtml } from '../tools/dom.js';
@@ -23,6 +24,7 @@ function refreshProvidersTab() {
   bindProviders(wrap);
   body.appendChild(wrap);
   if (window.__updateTopSelectors) window.__updateTopSelectors();
+  if (window.__syncCapabilitiesUI) window.__syncCapabilitiesUI();
 }
 
 export function renderProviders() {
@@ -71,6 +73,10 @@ export function renderProviders() {
 function renderProviderItem(p) {
   const dots = (p.apiKeys || []).map((_, k) => `<span class="dot dot-${KeyRotator.status(p.id, k)}"></span>`).join(' ');
   const modelCount = Storage.state.models.filter(m => m.providerId === p.id).length;
+  const capBadges = Object.entries(p.capabilities || {})
+    .filter(([k, val]) => val && CAPABILITY_DEFS[k])
+    .map(([k]) => `${CAPABILITY_DEFS[k].icon}`)
+    .join(' ');
 
   const actions = [
     createIconButton({
@@ -103,7 +109,7 @@ function renderProviderItem(p) {
   ];
 
   return createCard({
-    title: p.title + (p.enabled === false ? ' (отключен)' : ''),
+    title: `${p.title}${p.enabled === false ? ' (отключен)' : ''} ${capBadges}`,
     subtitle: `${p.apiKeys?.length || 0} ключей · ${modelCount} моделей ${dots}`,
     actions
   });
@@ -117,6 +123,7 @@ function openProviderModal(provider) {
     id: 'prov_' + Date.now(),
     ...structuredClone(PROVIDER_PRESETS.empty)
   };
+  if (!p.capabilities) p.capabilities = structuredClone(PROVIDER_PRESETS.empty.capabilities);
 
   let fetchedPool = Storage.state.models
     .filter(m => m.providerId === p.id)
@@ -126,7 +133,7 @@ function openProviderModal(provider) {
 
   const presetButtons = isNew ? `
     <div class="form-group">
-      <label class="form-label">Быстрый шаблон провайдера</label>
+      <label class="form-label">Быстрый шаблон ИИ-провайдера</label>
       <div class="row-group" id="presetChips">
         ${Object.entries(PROVIDER_PRESETS).filter(([k]) => k !== 'empty').map(([key, pr]) =>
           `<button type="button" class="btn btn-sm" data-preset="${key}">${escapeHtml(pr.title)}</button>`
@@ -135,13 +142,23 @@ function openProviderModal(provider) {
     </div>
   ` : '';
 
+  const capCheckboxes = Object.values(CAPABILITY_DEFS).map(c => `
+    <label class="list-item" style="cursor:pointer; padding:8px 12px;">
+      <div>
+        <div style="font-size:13px; font-weight:500;">${c.icon} ${escapeHtml(c.label)}</div>
+        <div class="text-muted" style="font-size:11px;">${escapeHtml(c.description)}</div>
+      </div>
+      <input type="checkbox" class="chk-cap" data-cap="${c.id}" ${p.capabilities[c.id] ? 'checked' : ''} style="width:auto;" />
+    </label>
+  `).join('');
+
   const overlay = document.createElement('div');
   overlay.className = 'modal open';
   overlay.dataset.dynamicModal = 'true';
   overlay.innerHTML = `
     <div class="modal-content">
       <div class="modal-header">
-        <span>${isNew ? 'Новый провайдер' : 'Настройка провайдера'}</span>
+        <span>${isNew ? 'Подключить ИИ-провайдера' : 'Настройка провайдера'}</span>
         <button class="btn-icon" id="btnCloseModal">✕</button>
       </div>
       <div class="modal-body">
@@ -159,9 +176,15 @@ function openProviderModal(provider) {
           <textarea class="textarea" id="editApiKeys" rows="3" placeholder="sk-...">${escapeHtml((p.apiKeys || []).join('\n'))}</textarea>
         </div>
         <div class="row-group">
-          <label class="row-group" style="cursor:pointer;"><input type="checkbox" id="editEnabled" ${p.enabled !== false ? 'checked' : ''} /> Включен</label>
-          <label class="row-group" style="cursor:pointer;"><input type="checkbox" id="editUseProxy" ${p.useProxy ? 'checked' : ''} /> Через CORS-прокси</label>
+          <label class="row-group" style="cursor:pointer;"><input type="checkbox" id="editEnabled" ${p.enabled !== false ? 'checked' : ''} style="width:auto;" /> Включен</label>
+          <label class="row-group" style="cursor:pointer;"><input type="checkbox" id="editUseProxy" ${p.useProxy ? 'checked' : ''} style="width:auto;" /> Через CORS-прокси</label>
         </div>
+
+        <details>
+          <summary class="form-label" style="cursor:pointer; padding:4px 0;">✨ Возможности провайдера (передаются в общий интерфейс Prism)</summary>
+          <div class="list" style="margin-top:8px;">${capCheckboxes}</div>
+        </details>
+
         <div class="form-group">
           <div class="row-group" style="justify-content:space-between;">
             <label class="form-label" style="margin:0;">Активные модели (${selectedSet.size})</label>
@@ -171,7 +194,7 @@ function openProviderModal(provider) {
             </div>
           </div>
           <input type="search" class="input" id="inpModelSearch" placeholder="Фильтр по названию модели..." style="margin-top:6px;" />
-          <div id="modelsContainer" class="list" style="margin-top:6px; max-height:210px; overflow-y:auto;"></div>
+          <div id="modelsContainer" class="list" style="margin-top:6px; max-height:200px; overflow-y:auto;"></div>
         </div>
       </div>
       <div class="modal-footer">
@@ -195,7 +218,10 @@ function openProviderModal(provider) {
       overlay.querySelector('#editTitle').value = pr.title;
       overlay.querySelector('#editBaseUrl').value = pr.baseUrl;
       overlay.querySelector('#editUseProxy').checked = !!pr.useProxy;
-      toast(`Выбран шаблон: ${pr.title}`);
+      overlay.querySelectorAll('.chk-cap').forEach(chk => {
+        chk.checked = !!pr.capabilities?.[chk.dataset.cap];
+      });
+      toast(`Шаблон «${pr.title}» и его возможности применены`);
     };
   }
 
@@ -215,7 +241,7 @@ function openProviderModal(provider) {
     modelsContainer.innerHTML = visible.map(name => `
       <label class="list-item" style="cursor:pointer; padding:8px 12px;">
         <span style="font-size:13px; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(name)}</span>
-        <input type="checkbox" class="chk-mod" data-name="${escapeHtml(name)}" ${selectedSet.has(name) ? 'checked' : ''} />
+        <input type="checkbox" class="chk-mod" data-name="${escapeHtml(name)}" ${selectedSet.has(name) ? 'checked' : ''} style="width:auto;" />
       </label>
     `).join('');
 
@@ -285,11 +311,16 @@ function openProviderModal(provider) {
     const enabled = overlay.querySelector('#editEnabled').checked;
     const useProxy = overlay.querySelector('#editUseProxy').checked;
 
+    const capabilities = {};
+    overlay.querySelectorAll('.chk-cap').forEach(chk => {
+      capabilities[chk.dataset.cap] = chk.checked;
+    });
+
     const existing = Storage.state.providers.find(x => x.id === p.id);
     if (!existing) {
-      Storage.state.providers.push({ id: p.id, title, baseUrl, apiKeys, enabled, useProxy, customHeaders: '' });
+      Storage.state.providers.push({ id: p.id, title, baseUrl, apiKeys, enabled, useProxy, capabilities, customHeaders: '' });
     } else {
-      Object.assign(existing, { title, baseUrl, apiKeys, enabled, useProxy });
+      Object.assign(existing, { title, baseUrl, apiKeys, enabled, useProxy, capabilities });
     }
 
     Storage.state.models = Storage.state.models.filter(m => m.providerId !== p.id);
@@ -302,7 +333,7 @@ function openProviderModal(provider) {
     });
 
     Storage.save();
-    toast('Провайдер и модели сохранены', 'success');
+    toast('Провайдер и его возможности подключены к Prism', 'success');
     close();
     refreshProvidersTab();
   };

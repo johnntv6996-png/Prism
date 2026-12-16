@@ -1,5 +1,5 @@
 // ==========================================
-// ФАЙЛОВАЯ СИСТЕМА ПРОЕКТА
+// ФАЙЛОВАЯ СИСТЕМА И ПРОСТРАНСТВА ПРОЕКТОВ
 // ==========================================
 
 import { Storage } from './storage.js';
@@ -9,7 +9,15 @@ export const ProjectFS = {
   ensure(name) {
     if (!name) return;
     if (!Storage.state.projects[name]) {
-      Storage.state.projects[name] = { ruleProfile: 'Универсальный', files: {} };
+      Storage.state.projects[name] = {
+        name,
+        instructions: '',
+        ruleProfile: 'Универсальный',
+        files: {}
+      };
+    }
+    if (typeof Storage.state.projects[name].instructions !== 'string') {
+      Storage.state.projects[name].instructions = '';
     }
     if (!Storage.state.workspace[name]) {
       Storage.state.workspace[name] = {};
@@ -19,6 +27,50 @@ export const ProjectFS = {
   active() {
     this.ensure(Storage.state.activeProject);
     return Storage.state.projects[Storage.state.activeProject];
+  },
+
+  listNames() {
+    return Object.keys(Storage.state.projects || {});
+  },
+
+  createProject(name, instructions = '') {
+    const clean = String(name || '').trim();
+    if (!clean) throw new Error('Название проекта не может быть пустым');
+    if (Storage.state.projects[clean]) throw new Error('Проект с таким названием уже существует');
+    Storage.state.projects[clean] = {
+      name: clean,
+      instructions: String(instructions || '').trim(),
+      ruleProfile: 'Универсальный',
+      files: {}
+    };
+    Storage.state.workspace[clean] = {};
+    Storage.state.activeProject = clean;
+    Storage.save();
+    return Storage.state.projects[clean];
+  },
+
+  setActive(name) {
+    if (!Storage.state.projects[name]) return;
+    Storage.state.activeProject = name;
+    this.ensure(name);
+    Storage.save();
+  },
+
+  setInstructions(text) {
+    const proj = this.active();
+    proj.instructions = String(text || '');
+    Storage.save();
+  },
+
+  deleteProject(name) {
+    const names = this.listNames();
+    if (names.length <= 1) throw new Error('Нельзя удалить единственный проект');
+    delete Storage.state.projects[name];
+    delete Storage.state.workspace[name];
+    if (Storage.state.activeProject === name) {
+      Storage.state.activeProject = this.listNames()[0];
+    }
+    Storage.save();
   },
 
   saveToProject(path, content, selected = true) {
@@ -73,7 +125,7 @@ export const ProjectFS = {
 
   async downloadZip() {
     if (!window.JSZip) {
-      throw new Error('Библиотека JSZip не загружена. Проверьте интернет-соединение и перезагрузите страницу.');
+      throw new Error('Библиотека JSZip не загружена.');
     }
 
     const pName = Storage.state.activeProject;
@@ -87,6 +139,10 @@ export const ProjectFS = {
     }
 
     const zip = new window.JSZip();
+
+    if (proj.instructions) {
+      zip.file(`projects/${pName}/INSTRUCTIONS.md`, proj.instructions);
+    }
 
     for (const [path, info] of Object.entries(proj.files)) {
       zip.file(`projects/${pName}/${path}`, info.content);

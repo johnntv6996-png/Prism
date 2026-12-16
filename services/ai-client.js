@@ -1,9 +1,10 @@
 // ==========================================
-// КЛИЕНТ ДЛЯ НЕЙРОСЕТЕЙ
+// КЛИЕНТ ДЛЯ НЕЙРОСЕТЕЙ (ADAPTIVE WRAPPER)
 // ==========================================
 
 import { Storage } from '../core/storage.js';
 import { ProjectFS } from '../core/project-fs.js';
+import { Capabilities, CAPABILITY_DEFS } from '../core/capabilities.js';
 import { KeyRotator } from './key-rotator.js';
 import { resolveEndpoint } from './proxy-helper.js';
 
@@ -16,6 +17,25 @@ function buildSystemPrompt(roleKey, provider) {
   const baseRole = Storage.state.roles[roleKey] || Storage.state.roles.universal;
 
   let prompt = baseRole;
+
+  // Инструкции активного Проекта (эмуляция Projects для любого ИИ)
+  if (proj.instructions && proj.instructions.trim()) {
+    prompt += `\n\n=== ИНСТРУКЦИИ ПРОЕКТА «${proj.name || Storage.state.activeProject}» ===\n${proj.instructions.trim()}`;
+  }
+
+  // Информация о композитных возможностях среды Prism
+  const union = Capabilities.getActiveUnion().map(id => CAPABILITY_DEFS[id]?.label).filter(Boolean);
+  if (union.length) {
+    prompt += `\n\n=== СРЕДА PRISM (ДОСТУПНЫЕ ИНСТРУМЕНТЫ ОБЪЕДИНЁННЫХ ИИ) ===\n${union.join(', ')}. Все модели в этом проекте видят общие файлы и изменения друг друга.`;
+  }
+
+  if (Capabilities.activeToggles.thinking) {
+    prompt += `\n\nРЕЖИМ ГЛУБОКОГО МЫШЛЕНИЯ ВКЛЮЧЕН: перед итоговым ответом или кодом проведи глубокий пошаговый анализ, проверь граничные случаи и архитектуру.`;
+  }
+
+  if (Capabilities.activeToggles.webSearch) {
+    prompt += `\n\nРЕЖИМ ПОИСКА / АКТУАЛИЗАЦИИ ВКЛЮЧЕН: опирайся на самые свежие стандарты и явно отмечай, если требуются актуальные внешние данные.`;
+  }
 
   if (provider?.useCustomRules && provider.customRules) {
     const custom = provider.customRules.split(';').map(s => s.trim()).filter(Boolean);

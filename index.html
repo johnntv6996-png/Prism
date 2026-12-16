@@ -29,7 +29,7 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
         <div class="sidebar-brand" id="brandLogo" title="Prism">
-          <svg class="brand-emblem" viewBox="0 0 28 28" fill="none" xmlns="http://w3.org">
+          <svg class="brand-emblem" viewBox="0 0 28 28" fill="none">
             <defs>
               <linearGradient id="prismGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
                 <stop offset="0%" stop-color="#4285f4"/>
@@ -54,6 +54,13 @@
         </button>
       </div>
 
+      <!-- Пространство Проекта -->
+      <div class="sidebar-search" style="display:flex; gap:6px; align-items:center;">
+        <select id="projectSelect" class="select" style="flex:1; height:36px; border-radius:999px; background:var(--bg-elev); border:none; font-size:13px;" title="Активный проект"></select>
+        <button class="btn-icon" id="btnProjectSettings" data-icon="edit" style="width:34px; height:34px; min-width:34px;" title="Инструкции проекта"></button>
+        <button class="btn-icon" id="btnNewProject" data-icon="folderPlus" style="width:34px; height:34px; min-width:34px;" title="Новый проект"></button>
+      </div>
+
       <div class="sidebar-search">
         <input type="search" id="chatSearch" placeholder="Поиск по чатам..." aria-label="Поиск по чатам" />
       </div>
@@ -70,15 +77,15 @@
         </button>
       </div>
     </aside>
-
     <!-- ===== ОСНОВНАЯ ЧАСТЬ ===== -->
     <main class="main">
       <header class="main-header">
         <div class="header-left">
           <button class="btn-icon mobile-only" id="btnOpenSidebar" data-icon="menu" title="Открыть меню"></button>
-          <select id="modeSelect" class="select" style="width:auto; min-width:96px; max-width:130px;">
+          <select id="modeSelect" class="select" style="width:auto; min-width:105px; max-width:140px;">
             <option value="solo">Solo</option>
             <option value="chain">Команда</option>
+            <option value="opponents">Оппоненты</option>
             <option value="compare">Консилиум</option>
           </select>
           <select id="primaryModel" class="select" style="width:auto; min-width:135px; max-width:230px;"></select>
@@ -101,20 +108,16 @@
 
       <div class="input-wrapper">
         <div class="composer-box" style="position:relative;">
-          <div class="composer-popup" id="composerPopup">
-            <button type="button" data-cact="attach">📎 Прикрепить файл</button>
-            <button type="button" data-cact="files">📂 Файлы проекта</button>
-            <button type="button" data-cact="voice">🎙 Голосовой ввод</button>
-            <button type="button" data-cact="clear" class="danger">🧹 Очистить текст</button>
-          </div>
+          <div class="composer-popup" id="composerPopup"></div>
 
           <textarea id="promptInput" rows="1" placeholder="Спросите Prism..."></textarea>
 
           <div class="composer-toolbar">
-            <div class="composer-tools-left">
-              <button class="btn-icon" id="btnComposerPlus" data-icon="plus" title="Добавить файлы или действие"></button>
+            <div class="composer-tools-left" id="composerToolsLeft">
+              <button class="btn-icon" id="btnComposerPlus" data-icon="plus" title="Инструменты и файлы"></button>
               <input type="file" id="quickFileUploader" multiple hidden />
               <span class="ctx-pill" id="activeFilesPill" style="display:none;" title="Активные файлы в контексте"></span>
+              <span id="activeCapsPills" style="display:inline-flex; gap:4px; flex-wrap:wrap;"></span>
             </div>
             <div class="composer-tools-right">
               <button class="btn-icon" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
@@ -124,6 +127,27 @@
         </div>
       </div>
     </main>
+  </div>
+
+  <!-- Модалка: Инструкции проекта -->
+  <div class="modal" id="projectModal">
+    <div class="modal-content" style="max-width:640px;">
+      <div class="modal-header">
+        <span id="projectModalTitle">Настройки проекта</span>
+        <button class="btn-icon" data-close-modal data-icon="x"></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label">Системные инструкции проекта (действуют для всех ИИ во всех чатах этого проекта)</label>
+          <textarea class="textarea" id="projectInstructionsInput" rows="8" placeholder="Опишите архитектуру, стек технологий, правила стиля или цели проекта..."></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger" id="btnDeleteProject" style="margin-right:auto;">Удалить проект</button>
+        <button type="button" class="btn" data-close-modal>Отмена</button>
+        <button type="button" class="btn btn-primary" id="btnSaveProject">Сохранить</button>
+      </div>
+    </div>
   </div>
 
   <!-- Модалка: Файлы проекта -->
