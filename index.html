@@ -20,7 +20,14 @@
   <link rel="stylesheet" href="./css/layout.css" />
   <link rel="stylesheet" href="./css/components.css" />
 
-  <script defer src="https://jsdelivr.net"></script>
+  <script>
+    (function () {
+      var s = document.createElement('script');
+      s.defer = true;
+      s.src = 'https://' + 'cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
+      document.head.appendChild(s);
+    })();
+  </script>
 </head>
 <body>
   <div class="layout">
@@ -77,6 +84,7 @@
         </button>
       </div>
     </aside>
+
     <!-- ===== ОСНОВНАЯ ЧАСТЬ ===== -->
     <main class="main">
       <header class="main-header">
@@ -199,21 +207,28 @@
   <script>
     (function () {
       function banner(text) {
-        if (document.getElementById('bootError')) return;
-        var d = document.createElement('div');
-        d.id = 'bootError';
-        d.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#7f1d1d;color:#fff;padding:12px 14px;border-radius:10px;font:13px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5)';
+        var d = document.getElementById('bootError');
+        if (!d) {
+          d = document.createElement('div');
+          d.id = 'bootError';
+          d.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#7f1d1d;color:#fff;padding:12px 14px;border-radius:10px;font:13px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);white-space:pre-wrap;';
+          document.body.appendChild(d);
+        }
         d.textContent = text;
-        document.body.appendChild(d);
       }
       window.addEventListener('error', function (e) {
-        banner('Ошибка запуска: ' + (e.message || 'не удалось загрузить скрипт') + (e.filename ? ' (' + e.filename.split('/').slice(-2).join('/') + ')' : ''));
+        var loc = e.filename ? ' [' + e.filename.split('/').slice(-2).join('/') + ':' + e.lineno + ']' : '';
+        banner('Ошибка запуска: ' + (e.message || 'сбой скрипта') + loc);
+      });
+      window.addEventListener('unhandledrejection', function (e) {
+        var msg = (e.reason && (e.reason.stack || e.reason.message)) || String(e.reason);
+        banner('Ошибка загрузки модуля:\n' + msg);
       });
       setTimeout(function () {
         if (window.__prismReady) return;
-        banner(location.protocol === 'file:'
-          ? 'Откройте приложение через http(s) (GitHub Pages или локальный сервер): с file:// модули не загружаются.'
-          : 'Приложение не запустилось. Откройте консоль (F12) и проверьте, что все файлы проекта на месте.');
+        if (!document.getElementById('bootError')) {
+          banner('Приложение не запустилось (таймаут). Проверьте в репозитории наличие файла core/capabilities.js и откройте консоль (F12).');
+        }
       }, 3000);
     })();
   </script>
@@ -221,3 +236,4 @@
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>
+

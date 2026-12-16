@@ -13,7 +13,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function buildSystemPrompt(roleKey, provider) {
   const proj = ProjectFS.active();
   const profName = proj.ruleProfile || 'Универсальный';
-  const rules = (Storage.state.ruleProfiles[profName] || []).filter((r) => r.enabled);
+  const rules = (Storage.state.ruleProfiles[profName] || new Array()).filter((r) => r.enabled);
   const baseRole = Storage.state.roles[roleKey] || Storage.state.roles.universal;
 
   let prompt = baseRole;
