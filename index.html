@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#0a0b0e" />
+  <meta name="theme-color" content="#131314" />
   <meta name="color-scheme" content="dark light" />
   <meta name="description" content="Модульный агрегатор нейросетей с поддержкой GitHub и офлайн-режима." />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -32,18 +32,26 @@
           <svg class="brand-emblem" viewBox="0 0 28 28" fill="none" xmlns="http://w3.org">
             <defs>
               <linearGradient id="prismGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#6366f1"/>
-                <stop offset="100%" stop-color="#a855f7"/>
+                <stop offset="0%" stop-color="#4285f4"/>
+                <stop offset="50%" stop-color="#9b72cb"/>
+                <stop offset="100%" stop-color="#d96570"/>
               </linearGradient>
             </defs>
-            <polygon points="14,2 26,23 2,23" stroke="url(#prismGrad)" stroke-width="2.2" fill="rgba(99,102,241,0.12)" stroke-linejoin="round"/>
-            <line x1="14" y1="2" x2="14" y2="23" stroke="url(#prismGrad)" stroke-width="1.6" stroke-opacity="0.7"/>
-            <line x1="14" y1="14" x2="26" y2="23" stroke="#a855f7" stroke-width="1.5" stroke-opacity="0.6"/>
-            <line x1="14" y1="14" x2="2" y2="23" stroke="#6366f1" stroke-width="1.5" stroke-opacity="0.6"/>
+            <polygon points="14,2 26,23 2,23" stroke="url(#prismGrad)" stroke-width="2.2" fill="rgba(168,199,250,0.1)" stroke-linejoin="round"/>
+            <line x1="14" y1="2" x2="14" y2="23" stroke="url(#prismGrad)" stroke-width="1.6" stroke-opacity="0.75"/>
+            <line x1="14" y1="14" x2="26" y2="23" stroke="#9b72cb" stroke-width="1.5" stroke-opacity="0.65"/>
+            <line x1="14" y1="14" x2="2" y2="23" stroke="#4285f4" stroke-width="1.5" stroke-opacity="0.65"/>
           </svg>
           <span class="brand-text">Prism</span>
         </div>
-        <button class="btn-icon sidebar-close-btn" id="btnCloseSidebar" data-icon="x" title="Свернуть"></button>
+        <button class="btn-icon sidebar-close-btn" id="btnCloseSidebar" data-icon="menu" title="Свернуть меню"></button>
+      </div>
+
+      <div class="sidebar-top-action">
+        <button class="new-chat-pill" id="btnNewChat" title="Новый чат">
+          <span data-icon="plus" style="display:inline-flex;"></span>
+          <span class="nav-label">Новый чат</span>
+        </button>
       </div>
 
       <div class="sidebar-search">
@@ -53,10 +61,6 @@
       <div class="sidebar-content" id="chatList"></div>
 
       <div class="sidebar-footer">
-        <button class="btn btn-primary btn-block" id="btnNewChat" title="Новый чат">
-          <span data-icon="plus"></span>
-          <span class="nav-label">Новый чат</span>
-        </button>
         <button class="btn btn-ghost btn-block" id="btnSettings" title="Настройки">
           <span data-icon="settings"></span>
           <span class="nav-label">Настройки</span>
@@ -77,15 +81,18 @@
             <option value="chain">Команда</option>
             <option value="compare">Консилиум</option>
           </select>
-          <select id="primaryModel" class="select" style="width:auto; min-width:130px; max-width:210px;"></select>
-          <select id="devModel" class="select" style="width:auto; min-width:130px; max-width:210px; display:none;"></select>
+          <select id="primaryModel" class="select" style="width:auto; min-width:135px; max-width:230px;"></select>
+          <select id="devModel" class="select" style="width:auto; min-width:135px; max-width:230px; display:none;"></select>
         </div>
         <div class="header-right">
-          <button class="btn-icon" id="btnFiles" data-icon="folder" title="Файлы проекта"></button>
+          <button class="btn btn-ghost" id="btnFiles" style="border-radius:999px; padding:0 12px;" title="Файлы проекта">
+            <span data-icon="folder" style="display:inline-flex;"></span>
+            <span id="filesCountBadge" style="font-size:12.5px;">Файлы</span>
+          </button>
         </div>
       </header>
 
-      <div class="status-line" id="statusBar">Готов к работе</div>
+      <div class="status-line" id="statusBar"></div>
 
       <div class="main-content">
         <div class="messages-container" id="chatArea"></div>
@@ -93,11 +100,7 @@
       </div>
 
       <div class="input-wrapper">
-        <div class="presets-row" id="presetsBar"></div>
         <div class="composer-box" style="position:relative;">
-          <button class="btn-icon btn-ghost" id="btnComposerPlus" data-icon="plus" title="Действия и файлы"></button>
-          <input type="file" id="quickFileUploader" multiple hidden />
-
           <div class="composer-popup" id="composerPopup">
             <button type="button" data-cact="attach">📎 Прикрепить файл</button>
             <button type="button" data-cact="files">📂 Файлы проекта</button>
@@ -105,9 +108,19 @@
             <button type="button" data-cact="clear" class="danger">🧹 Очистить текст</button>
           </div>
 
-          <textarea id="promptInput" rows="1" placeholder="Напишите сообщение..."></textarea>
-          <button class="btn-icon btn-ghost" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
-          <button class="btn btn-primary send-btn" id="btnSend" data-icon="arrowUp" title="Отправить"></button>
+          <textarea id="promptInput" rows="1" placeholder="Спросите Prism..."></textarea>
+
+          <div class="composer-toolbar">
+            <div class="composer-tools-left">
+              <button class="btn-icon" id="btnComposerPlus" data-icon="plus" title="Добавить файлы или действие"></button>
+              <input type="file" id="quickFileUploader" multiple hidden />
+              <span class="ctx-pill" id="activeFilesPill" style="display:none;" title="Активные файлы в контексте"></span>
+            </div>
+            <div class="composer-tools-right">
+              <button class="btn-icon" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
+              <button class="btn send-btn" id="btnSend" data-icon="arrowUp" title="Отправить"></button>
+            </div>
+          </div>
         </div>
       </div>
     </main>
@@ -184,4 +197,3 @@
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>
-

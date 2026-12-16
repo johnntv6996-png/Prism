@@ -1,5 +1,5 @@
 // ==========================================
-// ТОЧКА ВХОДА
+// ТОЧКА ВХОДА (GEMINI STYLE)
 // ==========================================
 
 import { Storage } from '../core/storage.js';
@@ -14,6 +14,27 @@ import { dialogPrompt } from '../components/dialog.js';
 import { bindModalClose, openModal } from '../components/modal.js';
 import { ChatPage } from '../pages/chat.js';
 import { SettingsPage } from '../pages/settings.js';
+
+function updateFilesBadge() {
+  const proj = ProjectFS.active();
+  const files = Object.values(proj.files || {});
+  const selectedCount = files.filter(f => f.selected).length;
+
+  const topBadge = $('filesCountBadge');
+  if (topBadge) {
+    topBadge.textContent = files.length ? `Файлы (${selectedCount}/${files.length})` : 'Файлы';
+  }
+
+  const pill = $('activeFilesPill');
+  if (pill) {
+    if (selectedCount > 0) {
+      pill.style.display = 'inline-flex';
+      pill.textContent = `📎 ${selectedCount} в контексте`;
+    } else {
+      pill.style.display = 'none';
+    }
+  }
+}
 
 function init() {
   Storage.init();
@@ -31,11 +52,13 @@ function init() {
 
   bindGlobalEvents();
   updateTopSelectors();
+  updateFilesBadge();
   ChatPage.renderAll();
   renderSidebar();
 
   window.__chatPage = ChatPage;
   window.__updateTopSelectors = updateTopSelectors;
+  window.__updateFilesBadge = updateFilesBadge;
   window.__prismReady = true;
 
   if (!Storage.state.models.length) {
@@ -167,8 +190,6 @@ function renderSidebar() {
     };
   });
 }
-
-
 function openChatPopup(chatId, rect) {
   const popup = document.getElementById('chatPopup');
   if (!popup) return;
@@ -212,7 +233,7 @@ function openChatPopup(chatId, rect) {
       renderSidebar();
       ChatPage.renderAll();
       import('../pages/files.js').then(({ renderFilesModal }) => {
-        renderFilesModal(updateTopSelectors);
+        renderFilesModal(() => { updateTopSelectors(); updateFilesBadge(); });
         openModal('filesModal');
       });
     } else if (action === 'delete') {
@@ -313,24 +334,6 @@ function bindGlobalEvents() {
     };
   }
 
-  const presetsBar = $('presetsBar');
-  if (presetsBar) {
-    presetsBar.innerHTML = Storage.state.presets
-      .map((p, i) => `<button data-preset="${i}">${escapeHtml(p.label)}</button>`)
-      .join('');
-    presetsBar.onclick = (e) => {
-      const idx = e.target.dataset?.preset;
-      if (idx !== undefined) {
-        const input = $('promptInput');
-        if (input) {
-          input.value = Storage.state.presets[idx].text;
-          input.dispatchEvent(new Event('input'));
-          input.focus();
-        }
-      }
-    };
-  }
-
   const triggerVoice = () => {
     startVoiceInput((txt) => {
       const input = $('promptInput');
@@ -347,7 +350,7 @@ function bindGlobalEvents() {
   const openFilesModal = () => {
     if (window.innerWidth <= 768) closeSidebar();
     import('../pages/files.js').then(({ renderFilesModal }) => {
-      renderFilesModal(updateTopSelectors);
+      renderFilesModal(() => { updateTopSelectors(); updateFilesBadge(); });
       openModal('filesModal');
     }).catch(() => {
       toast('Ошибка открытия файлов проекта', 'error');
@@ -357,7 +360,9 @@ function bindGlobalEvents() {
   const filesBtn = $('btnFiles');
   if (filesBtn) filesBtn.onclick = openFilesModal;
 
-  // Плюсик в поле ввода и его попап
+  const activePill = $('activeFilesPill');
+  if (activePill) activePill.onclick = openFilesModal;
+
   const plusBtn = $('btnComposerPlus');
   const compPopup = $('composerPopup');
   const quickUploader = $('quickFileUploader');
@@ -416,6 +421,7 @@ function bindGlobalEvents() {
       if (added) {
         ChatStore.save();
         Storage.save();
+        updateFilesBadge();
         toast(`Прикреплено файлов: ${added}`, 'success');
       }
       quickUploader.value = '';
@@ -430,5 +436,3 @@ function bindGlobalEvents() {
 }
 
 init();
-
-

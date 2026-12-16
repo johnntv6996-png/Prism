@@ -1,5 +1,5 @@
 // ==========================================
-// СТРАНИЦА: ЧАТ
+// СТРАНИЦА: ЧАТ (GEMINI STYLE)
 // ==========================================
 
 import { Storage } from '../core/storage.js';
@@ -16,6 +16,14 @@ import { dialogConfirm } from '../components/dialog.js';
 import { openModal } from '../components/modal.js';
 
 const STOP_ICON = '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+
+const PRISM_AVATAR = `
+  <div class="msg-avatar" style="background:var(--accent-soft);">
+    <svg width="18" height="18" viewBox="0 0 28 28" fill="none" xmlns="http://w3.org">
+      <polygon points="14,2 26,23 2,23" stroke="var(--accent)" stroke-width="2.4" fill="none" stroke-linejoin="round"/>
+      <line x1="14" y1="2" x2="14" y2="23" stroke="var(--accent-2)" stroke-width="1.8"/>
+    </svg>
+  </div>`;
 
 let busy = false;
 let controller = null;
@@ -61,22 +69,66 @@ export const ChatPage = {
     if (btn) btn.style.display = 'none';
   },
 
+  renderWelcome() {
+    const area = $('chatArea');
+    if (!area) return;
+    const presets = Storage.state.presets || [];
+    const cardsHtml = presets.map((p, i) => `
+      <button type="button" class="starter-card" data-starter="${i}">
+        <span class="starter-card-title">${escapeHtml(p.label)}</span>
+        <span class="starter-card-icon">✦</span>
+      </button>
+    `).join('');
+
+    area.innerHTML = `
+      <div class="welcome-hero">
+        <div class="welcome-heading">
+          <div class="welcome-hi">Привет.</div>
+          <div class="welcome-sub">Чем могу помочь?</div>
+        </div>
+        ${cardsHtml ? `<div class="starter-grid">${cardsHtml}</div>` : ''}
+      </div>
+    `;
+
+    area.querySelectorAll('[data-starter]').forEach(btn => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.starter);
+        const input = $('promptInput');
+        if (input && presets[idx]) {
+          input.value = presets[idx].text;
+          input.dispatchEvent(new Event('input'));
+          input.focus();
+        }
+      };
+    });
+  },
+
   renderAll() {
     const chat = ChatStore.active();
     const area = $('chatArea');
     if (!area) return;
     area.innerHTML = '';
+    if (!chat.messages || !chat.messages.length) {
+      this.renderWelcome();
+      return;
+    }
     chat.messages.forEach((m) => this.append(m, true));
     this.scrollBottom();
   },
 
   startLive(title, roleClass = 'developer') {
+    const hero = $('chatArea')?.querySelector('.welcome-hero');
+    if (hero) hero.remove();
+
     const stick = this.isNearBottom();
     const card = document.createElement('div');
     card.className = `msg ${roleClass} live`;
     card.innerHTML = `
-      <div class="msg-header"><span>${escapeHtml(title)}</span><span>печатает…</span></div>
-      <div class="msg-body md"><span class="typing"><i></i><i></i><i></i></span></div>`;
+      ${PRISM_AVATAR}
+      <div class="msg-main">
+        <div class="msg-header"><span>${escapeHtml(title)}</span><span>печатает…</span></div>
+        <div class="msg-body md"><span class="typing"><i></i><i></i><i></i></span></div>
+      </div>`;
     $('chatArea').appendChild(card);
     if (stick) this.scrollBottom();
 
@@ -91,7 +143,7 @@ export const ChatPage = {
         raf = requestAnimationFrame(() => {
           raf = 0;
           const keep = ChatPage.isNearBottom();
-          body.innerHTML = renderMarkdown(pending) + '<span class="caret"></span>';
+          body.innerHTML = renderMarkdown(pending);
           if (keep) ChatPage.scrollBottom();
         });
       },
@@ -101,8 +153,10 @@ export const ChatPage = {
       }
     };
   },
-
   append(msg, silent = false) {
+    const hero = $('chatArea')?.querySelector('.welcome-hero');
+    if (hero) hero.remove();
+
     const stick = this.isNearBottom();
     const isUser = msg.roleClass === 'user';
     const card = document.createElement('div');
@@ -116,14 +170,19 @@ export const ChatPage = {
       : `<div class="msg-body md">${renderMarkdown(cleanText || (files.length ? 'Сгенерированы файлы:' : msg.text))}</div>`;
 
     card.innerHTML = `
-      <div class="msg-header"><span>${escapeHtml(msg.title)}</span><span>${msg.time}</span></div>
-      ${bodyHtml}
-      <div class="msg-actions">
-        <button type="button" class="act btn-msg-copy">Копировать</button>
-        ${isUser ? '' : '<button type="button" class="act btn-retry">↻ Повторить</button>'}
-        <button type="button" class="act btn-msg-del">Удалить</button>
+      ${isUser ? '' : PRISM_AVATAR}
+      <div class="msg-main">
+        <div class="msg-header"><span>${escapeHtml(msg.title)}</span><span>${msg.time}</span></div>
+        ${bodyHtml}
+        <div class="msg-actions">
+          <button type="button" class="act btn-msg-copy">Копировать</button>
+          ${isUser ? '' : '<button type="button" class="act btn-retry">↻ Повторить</button>'}
+          <button type="button" class="act btn-msg-del">Удалить</button>
+        </div>
       </div>
     `;
+
+    const mainCol = card.querySelector('.msg-main');
 
     card.querySelector('.btn-msg-copy').onclick = async () => {
       const ok = await copyToClipboard(msg.text);
@@ -190,13 +249,14 @@ export const ChatPage = {
         chat.files[f.path] = { content: f.content, selected: true };
         ChatStore.save();
         ProjectFS.saveToProject(f.path, f.content, true);
+        if (window.__updateFilesBadge) window.__updateFilesBadge();
         toast(`Сохранено в проект: ${f.path}`, 'success');
       };
 
       fBox.querySelector('.btn-approve').onclick = () =>
         this.approveFiles([f], msg.modelTitle || msg.title, f.path);
 
-      card.appendChild(fBox);
+      mainCol.appendChild(fBox);
     });
 
     if (files.length > 1) {
@@ -206,7 +266,7 @@ export const ChatPage = {
       all.style.marginTop = '8px';
       all.textContent = `Утвердить все (${files.length})`;
       all.onclick = () => this.approveFiles(files, msg.modelTitle || msg.title, `${files.length} файлов`);
-      card.appendChild(all);
+      mainCol.appendChild(all);
     }
 
     $('chatArea').appendChild(card);
@@ -222,6 +282,7 @@ export const ChatPage = {
       ProjectFS.approveToWorkspace(f.path, f.content, modelTitle);
     });
     ChatStore.save();
+    if (window.__updateFilesBadge) window.__updateFilesBadge();
     toast(`Утверждено в workspace: ${label}`, 'success');
 
     if (Storage.state.github?.autoPush && Storage.state.github?.token && Storage.state.github?.repo) {
@@ -243,7 +304,7 @@ export const ChatPage = {
     btn.title = state ? 'Остановить генерацию' : 'Отправить';
     if ($('statusBar')) {
       $('statusBar').classList.toggle('busy', state);
-      if (text) $('statusBar').textContent = text;
+      $('statusBar').textContent = text || '';
     }
   },
 
@@ -296,7 +357,7 @@ export const ChatPage = {
         const mId = $('primaryModel').value;
         const model = Storage.state.models.find(m => m.id === mId);
         if (!model) throw new Error('Выберите модель в настройках.');
-        if (statusEl) statusEl.textContent = `⏳ ${model.name} печатает...`;
+        if (statusEl) statusEl.textContent = `⏳ ${model.name}...`;
         const reply = await run(mId, 'universal', model.name, 'developer', 'АССИСТЕНТ');
         emit(cur, reply);
       } else if (mode === 'chain') {
@@ -331,14 +392,14 @@ export const ChatPage = {
           })
         );
       }
-      this.setBusy(false, signal.aborted ? 'Остановлено' : 'Готов к работе');
+      this.setBusy(false, signal.aborted ? 'Остановлено' : '');
     } catch (err) {
       if (err.name === 'AbortError') {
         if (err.partial && err.partial.trim() && cur) emit(cur, err.partial);
         this.setBusy(false, 'Остановлено');
         toast('Генерация остановлена');
       } else {
-        this.setBusy(false, `Ошибка: ${err.message}`);
+        this.setBusy(false, '');
         toast(err.message, 'error', 4500);
         this.append(ChatStore.addMessage('error', 'Система', err.message));
       }
