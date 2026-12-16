@@ -25,10 +25,47 @@
   transition: width 0.28s var(--ease), min-width 0.28s var(--ease), transform 0.3s var(--ease);
 }
 
+/* Свёрнутое состояние сайдбара на ПК — остается узкая полоска с эмблемой */
 .sidebar.collapsed {
-  width: 0;
-  min-width: 0;
-  border-right: none;
+  width: 62px;
+  min-width: 62px;
+}
+
+.sidebar.collapsed .brand-text,
+.sidebar.collapsed .sidebar-close-btn,
+.sidebar.collapsed .sidebar-search,
+.sidebar.collapsed .sidebar-content,
+.sidebar.collapsed .nav-label {
+  display: none !important;
+}
+
+.sidebar.collapsed .sidebar-header {
+  justify-content: center;
+  padding: 14px 0;
+}
+
+.sidebar.collapsed .sidebar-brand {
+  cursor: pointer;
+}
+
+.sidebar.collapsed .sidebar-footer {
+  padding: 12px 10px;
+  align-items: center;
+}
+
+.sidebar.collapsed .sidebar-footer .btn {
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  justify-content: center;
+}
+
+.sidebar.collapsed #themeLabel {
+  font-size: 0;
+}
+
+.sidebar.collapsed #themeLabel::first-letter {
+  font-size: 16px;
 }
 
 .sidebar-close-btn {
@@ -53,6 +90,20 @@
 }
 
 .sidebar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  user-select: none;
+}
+
+.brand-emblem {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 2px 8px var(--accent-glow));
+}
+
+.brand-text {
   font-size: 19px;
   font-weight: 800;
   background: linear-gradient(135deg, #fff 10%, var(--accent) 60%, var(--accent-2) 100%);
@@ -63,7 +114,7 @@
   white-space: nowrap;
 }
 
-:root[data-theme="light"] .sidebar-brand {
+:root[data-theme="light"] .brand-text {
   background: linear-gradient(135deg, #0f172a 10%, var(--accent) 70%, var(--accent-2) 100%);
   -webkit-background-clip: text;
   background-clip: text;

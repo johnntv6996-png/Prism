@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="./css/layout.css" />
   <link rel="stylesheet" href="./css/components.css" />
 
-  <script defer src="https://cloudflare.com" onerror="this.onerror=null;this.src='./js/jszip.min.js';"></script>
+  <script defer src="./js/jszip.min.js"></script>
 </head>
 <body>
   <div class="layout">
@@ -28,8 +28,22 @@
     <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
     <aside class="sidebar" id="sidebar">
       <div class="sidebar-header">
-        <div class="sidebar-brand">Prism</div>
-        <button class="btn-icon sidebar-close-btn" id="btnCloseSidebar" data-icon="x" title="Закрыть"></button>
+        <div class="sidebar-brand" id="brandLogo" title="Prism">
+          <svg class="brand-emblem" viewBox="0 0 28 28" fill="none" xmlns="http://w3.org">
+            <defs>
+              <linearGradient id="prismGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#6366f1"/>
+                <stop offset="100%" stop-color="#a855f7"/>
+              </linearGradient>
+            </defs>
+            <polygon points="14,2 26,23 2,23" stroke="url(#prismGrad)" stroke-width="2.2" fill="rgba(99,102,241,0.12)" stroke-linejoin="round"/>
+            <line x1="14" y1="2" x2="14" y2="23" stroke="url(#prismGrad)" stroke-width="1.6" stroke-opacity="0.7"/>
+            <line x1="14" y1="14" x2="26" y2="23" stroke="#a855f7" stroke-width="1.5" stroke-opacity="0.6"/>
+            <line x1="14" y1="14" x2="2" y2="23" stroke="#6366f1" stroke-width="1.5" stroke-opacity="0.6"/>
+          </svg>
+          <span class="brand-text">Prism</span>
+        </div>
+        <button class="btn-icon sidebar-close-btn" id="btnCloseSidebar" data-icon="x" title="Свернуть"></button>
       </div>
 
       <div class="sidebar-search">
@@ -39,15 +53,15 @@
       <div class="sidebar-content" id="chatList"></div>
 
       <div class="sidebar-footer">
-        <button class="btn btn-primary btn-block" id="btnNewChat">
+        <button class="btn btn-primary btn-block" id="btnNewChat" title="Новый чат">
           <span data-icon="plus"></span>
-          <span>Новый чат</span>
+          <span class="nav-label">Новый чат</span>
         </button>
-        <button class="btn btn-ghost btn-block" id="btnSettings">
+        <button class="btn btn-ghost btn-block" id="btnSettings" title="Настройки">
           <span data-icon="settings"></span>
-          <span>Настройки</span>
+          <span class="nav-label">Настройки</span>
         </button>
-        <button class="btn btn-ghost btn-block" id="btnTheme">
+        <button class="btn btn-ghost btn-block" id="btnTheme" title="Сменить тему">
           <span id="themeLabel">🌓 Тема: авто</span>
         </button>
       </div>
@@ -57,7 +71,7 @@
     <main class="main">
       <header class="main-header">
         <div class="header-left">
-          <button class="btn-icon mobile-only" id="btnOpenSidebar" data-icon="menu" title="Чаты"></button>
+          <button class="btn-icon mobile-only" id="btnOpenSidebar" data-icon="menu" title="Открыть меню"></button>
           <select id="modeSelect" class="select" style="width:auto; min-width:96px; max-width:130px;">
             <option value="solo">Solo</option>
             <option value="chain">Команда</option>
@@ -128,6 +142,7 @@
   <!-- Попап действий с чатом -->
   <div class="chat-popup" id="chatPopup">
     <button data-action="rename">✎ Переименовать</button>
+    <button data-action="export">📄 Экспорт в .txt</button>
     <button data-action="files">📁 Файлы проекта</button>
     <button data-action="delete" class="danger">🗑 Удалить</button>
   </div>

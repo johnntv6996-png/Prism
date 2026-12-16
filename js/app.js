@@ -82,6 +82,26 @@ function findChatMatch(chat, q) {
   return { matched: false, snippet: '' };
 }
 
+function exportChatToTxt(chat) {
+  const msgs = chat.messages || [];
+  if (!msgs.length) {
+    toast('В этом чате пока нет сообщений', 'error');
+    return;
+  }
+  const header = `ЧАТ: ${chat.title}\nЭКСПОРТИРОВАНО: ${new Date().toLocaleString('ru-RU')}\n${'='.repeat(50)}\n\n`;
+  const body = msgs.map(m => `[${m.time || ''}] ${m.title || m.roleClass}:\n${m.text}`).join(`\n\n${'-'.repeat(40)}\n\n`);
+  const blob = new Blob([header + body], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const safeTitle = String(chat.title || 'chat').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+  a.download = `${safeTitle}.txt`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(a.href);
+  toast('Чат экспортирован в .txt', 'success');
+}
+
 function renderSidebar() {
   const listEl = $('chatList');
   if (!listEl) return;
@@ -184,6 +204,8 @@ function openChatPopup(chatId, rect) {
         ChatStore.rename(chatId, name);
         renderSidebar();
       }
+    } else if (action === 'export') {
+      exportChatToTxt(chat);
     } else if (action === 'files') {
       ChatStore.activeId = chatId;
       renderSidebar();
@@ -231,6 +253,13 @@ function bindGlobalEvents() {
   if (closeBtn) closeBtn.onclick = closeSidebar;
   const backdrop = $('sidebarBackdrop');
   if (backdrop) backdrop.onclick = closeSidebar;
+
+  const brandLogo = $('brandLogo');
+  if (brandLogo) {
+    brandLogo.onclick = () => {
+      if ($('sidebar')?.classList.contains('collapsed')) openSidebar();
+    };
+  }
 
   const newChatBtn = $('btnNewChat');
   if (newChatBtn) {
