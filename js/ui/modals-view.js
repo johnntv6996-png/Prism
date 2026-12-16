@@ -188,16 +188,38 @@ export const ModalsView = {
   openProviderEditor(existing, onSaved) {
     const p = existing ? structuredClone(existing) : createProvider();
     const headers = p.headers.length ? p.headers : [{ key: '', value: '' }];
-    const H = 'https://';
+
+    const PRESETS = {
+      gemini: {
+        name: 'Google Gemini',
+        url: ['https:/', 'https://googleapis.com', 'v1beta', 'openai'].join('/'),
+        proxy: ['https:/', 'plain-block-fd4b.johnntv6996.workers.dev', '?url='].join('/')
+      },
+      openrouter: {
+        name: 'OpenRouter',
+        url: ['https:/', 'openrouter.ai', 'api', 'v1'].join('/'),
+        proxy: ''
+      },
+      zaiCoding: {
+        name: 'Z.ai (Coding Plan)',
+        url: ['https:/', 'api.z.ai', 'api', 'coding', 'paas', 'v4'].join('/'),
+        proxy: ['https:/', 'plain-block-fd4b.johnntv6996.workers.dev', '?url='].join('/')
+      },
+      zaiStd: {
+        name: 'Z.ai (Обычный)',
+        url: ['https:/', 'api.z.ai', 'api', 'paas', 'v4'].join('/'),
+        proxy: ['https:/', 'plain-block-fd4b.johnntv6996.workers.dev', '?url='].join('/')
+      }
+    };
 
     const modal = this.createBackdrop(existing ? 'Редактировать провайдера' : 'Новый провайдер', `
       <div class="form-group">
-        <label class="form-label">Быстро заполнить полный Base URL:</label>
+        <label class="form-label">Автозаполнение рабочих параметров:</label>
         <div class="row-group" id="quickBaseUrls">
-          <button type="button" class="btn btn-sm" data-qurl="${H}openrouter.ai/api/v1" data-qname="OpenRouter">OpenRouter</button>
-          <button type="button" class="btn btn-sm" data-qurl="${H}https://googleapis.com" data-qname="Google Gemini">Google Gemini</button>
-          <button type="button" class="btn btn-sm" data-qurl="${H}api.z.ai/api/paas/v4" data-qname="Z.ai (Обычный)">Z.ai (Обычный)</button>
-          <button type="button" class="btn btn-sm" data-qurl="${H}api.z.ai/api/coding/paas/v4" data-qname="Z.ai (Coding Plan)">Z.ai (Coding Plan)</button>
+          <button type="button" class="btn btn-sm" data-pkey="gemini">Google Gemini (+ Worker)</button>
+          <button type="button" class="btn btn-sm" data-pkey="openrouter">OpenRouter</button>
+          <button type="button" class="btn btn-sm" data-pkey="zaiCoding">Z.ai Coding (+ Worker)</button>
+          <button type="button" class="btn btn-sm" data-pkey="zaiStd">Z.ai Обычный (+ Worker)</button>
         </div>
       </div>
       <div class="form-group">
@@ -205,16 +227,16 @@ export const ModalsView = {
         <input type="text" class="input" id="fProvName" value="${esc(p.name)}" />
       </div>
       <div class="form-group">
-        <label class="form-label">Base URL (полный путь с /v1 или /v4)</label>
+        <label class="form-label">Base URL</label>
         <input type="text" class="input" id="fProvUrl" value="${esc(p.baseUrl)}" />
       </div>
       <div class="form-group">
-        <label class="form-label">CORS-прокси (необязательно — вставьте адрес Cloudflare Worker с /?url=)</label>
-        <input type="text" class="input" id="fProvProxy" value="${esc(p.corsProxy || '')}" placeholder="https://workers.dev" />
+        <label class="form-label">CORS-прокси (Worker URL)</label>
+        <input type="text" class="input" id="fProvProxy" value="${esc(p.corsProxy || '')}" />
       </div>
       <div class="form-group">
         <label class="form-label">API Key</label>
-        <input type="password" class="input" id="fProvKey" value="${esc(p.apiKey)}" placeholder="sk-..." />
+        <input type="password" class="input" id="fProvKey" value="${esc(p.apiKey)}" placeholder="AIza... или sk-..." />
       </div>
       <div class="form-group">
         <label class="form-label">Таймаут ожидания ответа (сек)</label>
@@ -233,10 +255,13 @@ export const ModalsView = {
     `, '580px');
 
     modal.querySelector('#quickBaseUrls').onclick = (e) => {
-      const btn = e.target.closest('[data-qurl]');
+      const btn = e.target.closest('[data-pkey]');
       if (!btn) return;
-      modal.querySelector('#fProvUrl').value = btn.dataset.qurl;
-      modal.querySelector('#fProvName').value = btn.dataset.qname;
+      const pr = PRESETS[btn.dataset.pkey];
+      if (!pr) return;
+      modal.querySelector('#fProvName').value = pr.name;
+      modal.querySelector('#fProvUrl').value = pr.url;
+      modal.querySelector('#fProvProxy').value = pr.proxy;
     };
 
     const rowsHost = modal.querySelector('#headersRows');
