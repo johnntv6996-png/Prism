@@ -188,15 +188,29 @@ export const ModalsView = {
   openProviderEditor(existing, onSaved) {
     const p = existing ? structuredClone(existing) : createProvider();
     const headers = p.headers.length ? p.headers : [{ key: '', value: '' }];
+    const H = 'https://';
 
     const modal = this.createBackdrop(existing ? 'Редактировать провайдера' : 'Новый провайдер', `
       <div class="form-group">
-        <label class="form-label">Название провайдера</label>
-        <input type="text" class="input" id="fProvName" value="${esc(p.name)}" placeholder="Например: OpenRouter / Gemini / Z.ai" />
+        <label class="form-label">Быстро заполнить полный Base URL:</label>
+        <div class="row-group" id="quickBaseUrls">
+          <button type="button" class="btn btn-sm" data-qurl="${H}openrouter.ai/api/v1" data-qname="OpenRouter">OpenRouter</button>
+          <button type="button" class="btn btn-sm" data-qurl="${H}https://googleapis.com" data-qname="Google Gemini">Google Gemini</button>
+          <button type="button" class="btn btn-sm" data-qurl="${H}api.z.ai/api/paas/v4" data-qname="Z.ai (Обычный)">Z.ai (Обычный)</button>
+          <button type="button" class="btn btn-sm" data-qurl="${H}api.z.ai/api/coding/paas/v4" data-qname="Z.ai (Coding Plan)">Z.ai (Coding Plan)</button>
+        </div>
       </div>
       <div class="form-group">
-        <label class="form-label">Base URL</label>
-        <input type="text" class="input" id="fProvUrl" value="${esc(p.baseUrl)}" placeholder="https://example.com" />
+        <label class="form-label">Название провайдера</label>
+        <input type="text" class="input" id="fProvName" value="${esc(p.name)}" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">Base URL (полный путь с /v1 или /v4)</label>
+        <input type="text" class="input" id="fProvUrl" value="${esc(p.baseUrl)}" />
+      </div>
+      <div class="form-group">
+        <label class="form-label">CORS-прокси (необязательно — вставьте адрес Cloudflare Worker с /?url=)</label>
+        <input type="text" class="input" id="fProvProxy" value="${esc(p.corsProxy || '')}" placeholder="https://workers.dev" />
       </div>
       <div class="form-group">
         <label class="form-label">API Key</label>
@@ -216,7 +230,14 @@ export const ModalsView = {
     `, `
       <button type="button" class="btn" data-close>Отмена</button>
       <button type="button" class="btn btn-primary" id="btnSaveProv">Сохранить</button>
-    `, '560px');
+    `, '580px');
+
+    modal.querySelector('#quickBaseUrls').onclick = (e) => {
+      const btn = e.target.closest('[data-qurl]');
+      if (!btn) return;
+      modal.querySelector('#fProvUrl').value = btn.dataset.qurl;
+      modal.querySelector('#fProvName').value = btn.dataset.qname;
+    };
 
     const rowsHost = modal.querySelector('#headersRows');
     const renderHeaders = () => {
@@ -249,6 +270,7 @@ export const ModalsView = {
         id: p.id,
         name: modal.querySelector('#fProvName').value,
         baseUrl: modal.querySelector('#fProvUrl').value,
+        corsProxy: modal.querySelector('#fProvProxy').value,
         apiKey: modal.querySelector('#fProvKey').value,
         timeoutSec: modal.querySelector('#fProvTimeout').value,
         headers: headers.filter(h => h.key.trim())
@@ -265,6 +287,7 @@ export const ModalsView = {
       onSaved();
     };
   },
+
 
   openModelEditor(existing, onSaved) {
     const m = existing ? structuredClone(existing) : createModel({ providerId: AppState.data.providers[0]?.id });
