@@ -94,9 +94,19 @@
 
       <div class="input-wrapper">
         <div class="presets-row" id="presetsBar"></div>
-        <div class="composer-box">
-          <button class="btn-icon btn-ghost" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
+        <div class="composer-box" style="position:relative;">
+          <button class="btn-icon btn-ghost" id="btnComposerPlus" data-icon="plus" title="Действия и файлы"></button>
+          <input type="file" id="quickFileUploader" multiple hidden />
+
+          <div class="composer-popup" id="composerPopup">
+            <button type="button" data-cact="attach">📎 Прикрепить файл</button>
+            <button type="button" data-cact="files">📂 Файлы проекта</button>
+            <button type="button" data-cact="voice">🎙 Голосовой ввод</button>
+            <button type="button" data-cact="clear" class="danger">🧹 Очистить текст</button>
+          </div>
+
           <textarea id="promptInput" rows="1" placeholder="Напишите сообщение..."></textarea>
+          <button class="btn-icon btn-ghost" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
           <button class="btn btn-primary send-btn" id="btnSend" data-icon="arrowUp" title="Отправить"></button>
         </div>
       </div>
@@ -174,3 +184,4 @@
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>
+

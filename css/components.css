@@ -261,6 +261,7 @@
 .toast-error { border-left-color: var(--danger); }
 .toast-out { opacity: 0; transform: translateY(8px); transition: 0.25s; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(10px); } }
+
 /* ==========================================
    КОМПОНЕНТЫ (LUXURY EDITION — ЧАСТЬ 2)
    ========================================== */
@@ -306,7 +307,7 @@
 }
 .chat-more-btn:hover { background: var(--bg-hover); color: var(--text); }
 
-.chat-popup {
+.chat-popup, .composer-popup {
   position: fixed;
   background: var(--bg-elev);
   border: 1px solid var(--border-strong);
@@ -316,21 +317,26 @@
   z-index: 200;
   display: none;
   flex-direction: column;
-  min-width: 170px;
+  min-width: 185px;
 }
-.chat-popup.open { display: flex; }
-.chat-popup button {
+.composer-popup {
+  position: absolute;
+  left: 8px;
+  bottom: calc(100% + 8px);
+}
+.chat-popup.open, .composer-popup.open { display: flex; animation: pop 0.16s var(--ease); }
+.chat-popup button, .composer-popup button {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
+  padding: 9px 12px;
   font-size: 13px;
   border-radius: 8px;
   text-align: left;
   color: var(--text);
 }
-.chat-popup button:hover { background: var(--bg-hover); }
-.chat-popup button.danger { color: var(--danger); }
+.chat-popup button:hover, .composer-popup button:hover { background: var(--bg-hover); }
+.chat-popup button.danger, .composer-popup button.danger { color: var(--danger); }
 
 /* ПУСТОЙ ЧАТ (ПРИВЕТСТВИЕ ПО ЦЕНТРУ) */
 .messages-container:empty::before {
@@ -394,7 +400,7 @@
   padding: 8px 10px;
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: 6px;
   box-shadow: var(--shadow), var(--inner-glow);
   transition: border-color 0.2s, box-shadow 0.2s;
 }
@@ -529,3 +535,4 @@
   .msg.user { max-width: 92%; }
   .messages-container:empty::before { font-size: 22px; }
 }
+

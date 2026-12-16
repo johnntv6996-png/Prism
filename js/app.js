@@ -168,6 +168,7 @@ function renderSidebar() {
   });
 }
 
+
 function openChatPopup(chatId, rect) {
   const popup = document.getElementById('chatPopup');
   if (!popup) return;
@@ -330,29 +331,94 @@ function bindGlobalEvents() {
     };
   }
 
+  const triggerVoice = () => {
+    startVoiceInput((txt) => {
+      const input = $('promptInput');
+      if (input) {
+        input.value += (input.value ? ' ' : '') + txt;
+        input.dispatchEvent(new Event('input'));
+      }
+    });
+  };
+
   const voiceBtn = $('btnVoice');
-  if (voiceBtn) {
-    voiceBtn.onclick = () => {
-      startVoiceInput((txt) => {
-        const input = $('promptInput');
-        if (input) {
-          input.value += ' ' + txt;
-          input.dispatchEvent(new Event('input'));
-        }
-      });
+  if (voiceBtn) voiceBtn.onclick = triggerVoice;
+
+  const openFilesModal = () => {
+    if (window.innerWidth <= 768) closeSidebar();
+    import('../pages/files.js').then(({ renderFilesModal }) => {
+      renderFilesModal(updateTopSelectors);
+      openModal('filesModal');
+    }).catch(() => {
+      toast('Ошибка открытия файлов проекта', 'error');
+    });
+  };
+
+  const filesBtn = $('btnFiles');
+  if (filesBtn) filesBtn.onclick = openFilesModal;
+
+  // Плюсик в поле ввода и его попап
+  const plusBtn = $('btnComposerPlus');
+  const compPopup = $('composerPopup');
+  const quickUploader = $('quickFileUploader');
+
+  if (plusBtn && compPopup) {
+    plusBtn.onclick = (e) => {
+      e.stopPropagation();
+      compPopup.classList.toggle('open');
+    };
+
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#composerPopup') && !e.target.closest('#btnComposerPlus')) {
+        compPopup.classList.remove('open');
+      }
+    });
+
+    compPopup.onclick = (e) => {
+      const act = e.target.dataset?.cact;
+      if (!act) return;
+      compPopup.classList.remove('open');
+
+      if (act === 'attach' && quickUploader) {
+        quickUploader.click();
+      } else if (act === 'files') {
+        openFilesModal();
+      } else if (act === 'voice') {
+        triggerVoice();
+      } else if (act === 'clear' && promptInput) {
+        promptInput.value = '';
+        promptInput.dispatchEvent(new Event('input'));
+        promptInput.focus();
+      }
     };
   }
 
-  const filesBtn = $('btnFiles');
-  if (filesBtn) {
-    filesBtn.onclick = () => {
-      if (window.innerWidth <= 768) closeSidebar();
-      import('../pages/files.js').then(({ renderFilesModal }) => {
-        renderFilesModal(updateTopSelectors);
-        openModal('filesModal');
-      }).catch(() => {
-        toast('Ошибка открытия файлов проекта', 'error');
-      });
+  if (quickUploader) {
+    quickUploader.onchange = async (e) => {
+      const files = e.target.files;
+      if (!files || !files.length) return;
+      const chat = ChatStore.active();
+      if (!chat.files) chat.files = {};
+      const proj = ProjectFS.active();
+      let added = 0;
+
+      for (const file of files) {
+        if (file.size > 1500000 || (file.type && file.type.startsWith('image/'))) {
+          toast(`Пропущен (не текст или слишком большой): ${file.name}`, 'error');
+          continue;
+        }
+        const text = await file.text();
+        proj.files[file.name] = { content: text, selected: true };
+        chat.files[file.name] = { content: text, selected: true };
+        added++;
+      }
+
+      if (added) {
+        ChatStore.save();
+        Storage.save();
+        toast(`Прикреплено файлов: ${added}`, 'success');
+      }
+      quickUploader.value = '';
     };
   }
 
@@ -364,4 +430,5 @@ function bindGlobalEvents() {
 }
 
 init();
+
 
