@@ -1,170 +1,220 @@
 /**
- * @fileoverview Конвейер сборки контекста с квотами токенов и Context X-Ray (ТЗ 6, 8, 9).
+ * @fileoverview Конвейер сборки контекста с квотами токенов, фильтрацией по шинам,
+ * матрицей совместимости Vision и данными для Context X-Ray (ТЗ 6, 8, 9).
+ * Чистый слой Domain — не зависит от DOM.
  * @module domain/context-builder
  */
 
 import { BUS_TYPE, USER_ID } from '../core/types.js';
-import { compileAgentPrompt, estimateTokenCount } from './prompt-compiler.js';
+import { compileAgentSystemPrompt, estimateTokenCount } from './prompt-compiler.js';
 
 /**
- * Формирует пакет контекста для запроса к LLM и телеметрию для инспектора «Рентген пакета» (Context X-Ray).
+ * Собирает контекстный пакет для запроса агента и формирует телеметрию для Context X-Ray.
  * @param {{
  *   agent: Object,
  *   workspace: Object,
- *   mode?: 'simple'|'pro',
- *   targetBus?: string,
- *   supportsVision?: boolean,
- *   tokenBudget?: number,
- *   excludedChunkIds?: string[]
- * }} params
+ *   userInput?: string,
+ *   lastAgentOutput?: string,
+ *   studioMode?: 'simple'|'pro',
+ *   disabledLayerIds?: string[]
+ * }} options
  */
-export function buildAgentContextPacket(params) {
+export function buildContextPackage(options) {
   const {
     agent,
     workspace,
-    mode = 'simple',
-    targetBus = BUS_TYPE.PUBLIC,
-    supportsVision = true,
-    tokenBudget = 8192,
-    excludedChunkIds = []
-  } = params;
+    userInput = '',
+    lastAgentOutput = '',
+    studioMode = 'pro',
+    disabledLayerIds = []
+  } = options;
 
-  const excludedSet = new Set(excludedChunkIds);
-  const messages = Array.isArray(workspace.messages) ? workspace.messages : [];
-  const lastUserMsg = [...messages].reverse().find((m) => m.senderId === USER_ID);
-  const lastAgentMsg = [...messages].reverse().find((m) => m.senderId !== USER_ID);
+  const disabledSet = new Set(disabledLayerIds);
+  const totalBudget = Number(workspace?.limits?.contextBudgetTokens ?? 8192);
+  let usedTokens = 0;
+  const xrayLayers = [];
 
-  const contextVars = {
-    ...(workspace.variables || {}),
-    user_input: lastUserMsg?.text || '',
-    last_agent_output: lastAgentMsg?.text || '',
-    room_topic: workspace.name || ''
-  };
-
-  // 1. Системный стек (Prompt Rack)
-  const { compiledPrompt, layers } = compileAgentPrompt({
+  // 1. Системный стек (Prompt Rack + переменные)
+  const compiledSystem = compileAgentSystemPrompt({
     agent,
-    mode,
-    contextVars,
-    disabledLayerIds: excludedChunkIds
+    workspace,
+    userInput,
+    lastAgentOutput,
+    mode: studioMode
   });
 
-  // 2. Сводка и структурированная память (Memory Bank)
-  const memoryEntries = Object.entries(workspace.memoryBank || {}).filter(
-    ([k]) => !excludedSet.has(`mem:${k}`)
-  );
-  const memoryText =
-    memoryEntries.length > 0
-      ? `[Memory Bank]\n${memoryEntries.map(([k, v]) => `- ${k}: ${v}`).join('\n')}`
-      : '';
+  const systemSections = [];
+  const systemItems = [];
 
-  // 3. Закреплённые фрагменты (Smart Pin / TTL Pins)
-  const activePins = (workspace.ttlPins || []).filter(
-    (pin) => (pin.remainingSteps ?? 1) > 0 && !excludedSet.has(`pin:${pin.id}`)
-  );
-  const pinsText =
-    activePins.length > 0 ? `[Pinned Context]\n${activePins.map((p) => p.text).join('\n---\n')}` : '';
+  if (!disabledSet.has('layer:system') && compiledSystem) {
+    const sysTok = estimateTokenCount(compiledSystem);
+    systemSections.push(compiledSystem);
+    usedTokens += sysTok;
+    systemItems.push({
+      id: 'compiled-system',
+      title: 'Системная инструкция',
+      text: compiledSystem,
+      tokens: sysTok
+    });
+  }
 
-  // 4. Фильтрация истории диалога по шинам и правилам видимости агента (ТЗ 5, 6)
-  const visibleMessages = filterVisibleHistory(messages, agent, targetBus).filter(
-    (m) => !excludedSet.has(`msg:${m.id}`)
-  );
+  xrayLayers.push({
+    id: 'system',
+    label: 'Системный стек',
+    tokens: systemItems.reduce((s, i) => s + i.tokens, 0),
+    items: systemItems
+  });
 
-  // Расчёт бюджетов слоёв (ТЗ 8)
-  const systemTokens = estimateTokenCount(compiledPrompt);
-  const memoryTokens = estimateTokenCount(memoryText);
-  const pinsTokens = estimateTokenCount(pinsText);
-  const fixedTokens = systemTokens + memoryTokens + pinsTokens;
+  // 2. Память комнаты (Memory Bank)
+  const memoryEntries = Object.entries(workspace?.memoryBank || {});
+  const memoryItems = [];
+  if (!disabledSet.has('layer:memory') && memoryEntries.length > 0) {
+    const memLines = memoryEntries.map(([k, v]) => `- ${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
+    const memBlock = `[Memory Bank]
+${memLines.join('
+')}`;
+    const memTok = estimateTokenCount(memBlock);
+    systemSections.push(memBlock);
+    usedTokens += memTok;
+    for (const [k, v] of memoryEntries) {
+      memoryItems.push([k, v]);
+    }
+  }
 
-  const historyBudget = Math.max(512, tokenBudget - fixedTokens);
+  xrayLayers.push({
+    id: 'memory',
+    label: 'Память (Memory Bank)',
+    tokens: memoryItems.reduce((s, [k, v]) => s + estimateTokenCount(`${k}: ${v}`), 0),
+    items: memoryItems
+  });
+
+  // 3. Временные закрепления (TTL Pins / Smart Pin)
+  const pins = Array.isArray(workspace?.ttlPins) ? workspace.ttlPins : [];
+  const pinItems = [];
+  if (!disabledSet.has('layer:pins') && pins.length > 0) {
+    const pinTexts = [];
+    for (const pin of pins) {
+      const pText = String(pin.text || '').trim();
+      if (!pText) continue;
+      pinTexts.push(pText);
+      pinItems.push({
+        id: pin.id || `pin-${pinItems.length}`,
+        text: pText,
+        remainingSteps: Number(pin.remainingSteps ?? 1),
+        tokens: estimateTokenCount(pText)
+      });
+    }
+    if (pinTexts.length > 0) {
+      const pinBlock = `[Pinned Context]
+${pinTexts.join('
+')}`;
+      const pinTok = estimateTokenCount(pinBlock);
+      systemSections.push(pinBlock);
+      usedTokens += pinTok;
+    }
+  }
+
+  xrayLayers.push({
+    id: 'pins',
+    label: 'Smart / TTL Pins',
+    tokens: pinItems.reduce((s, p) => s + p.tokens, 0),
+    items: pinItems
+  });
+
+  // 4. Окно диалога с фильтрацией по шинам, видимостью истории и матрицей совместимости Vision
+  const rawMessages = Array.isArray(workspace?.messages) ? workspace.messages : [];
+  const visibilityMode = agent?.historyVisibility?.mode || 'all';
+  const allowedSenders = new Set(agent?.historyVisibility?.allowedSenderIds || []);
+  const supportsVision = Boolean(agent?.capabilities?.vision ?? /vision|gpt-4o|gemini|claude-3|claude-4|vl/i.test(agent?.modelId || ''));
+
+  let filteredMessages = rawMessages.filter((msg) => {
+    if (!msg) return false;
+    // Скрытый канал internal видят только агенты, но не посторонние direct-чаты
+    if (msg.bus === BUS_TYPE.DIRECT && msg.senderId !== USER_ID && msg.senderId !== agent.id && msg.targetAgentId !== agent.id) {
+      return false;
+    }
+    if (visibilityMode === 'selected') {
+      return msg.senderId === USER_ID || msg.senderId === agent.id || allowedSenders.has(msg.senderId);
+    }
+    return true;
+  });
+
+  if (visibilityMode === 'last_step' && filteredMessages.length > 1) {
+    filteredMessages = filteredMessages.slice(-1);
+  }
+
+  const remainingBudget = Math.max(256, totalBudget - usedTokens);
   const selectedMessages = [];
+  const historyItems = [];
   let historyTokens = 0;
 
-  for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
-    const msg = visibleMessages[i];
-    const formatted = formatMessageForContext(msg, supportsVision);
-    const msgTokens = estimateTokenCount(formatted.text);
-    if (historyTokens + msgTokens > historyBudget && selectedMessages.length > 0) {
-      break;
-    }
-    selectedMessages.unshift(formatted);
-    historyTokens += msgTokens;
-  }
+  if (!disabledSet.has('layer:history')) {
+    for (let i = filteredMessages.length - 1; i >= 0; i -= 1) {
+      const m = filteredMessages[i];
+      let msgText = String(m.text ?? m.content ?? '');
 
-  const systemCombined = [compiledPrompt, memoryText, pinsText].filter(Boolean).join('\n\n');
-
-  const xray = {
-    totalBudget: tokenBudget,
-    usedTokens: fixedTokens + historyTokens,
-    layers: [
-      { id: 'system', label: 'Системный стек', tokens: systemTokens, items: layers },
-      { id: 'memory', label: 'Память (Memory Bank)', tokens: memoryTokens, items: memoryEntries },
-      { id: 'pins', label: 'Smart / TTL Pins', tokens: pinsTokens, items: activePins },
-      {
-        id: 'history',
-        label: 'Окно диалога',
-        tokens: historyTokens,
-        items: selectedMessages.map((m) => ({ id: m.id, senderId: m.senderId, tokens: estimateTokenCount(m.text) }))
+      // Матрица совместимости вложений (ТЗ 9): замена изображений текстовой заглушкой без Vision
+      if (Array.isArray(m.attachments) && m.attachments.length > 0) {
+        const attNotes = [];
+        for (const att of m.attachments) {
+          const isImage = String(att.mimeType || '').startsWith('image/');
+          if (isImage && !supportsVision) {
+            attNotes.push(`[Изображение "${att.name || 'image'}" заменено текстовой заглушкой: выбранная модель не поддерживает Vision]`);
+          } else if (att.textContent) {
+            attNotes.push(`[Вложение: ${att.name}]
+${att.textContent}`);
+          } else {
+            attNotes.push(`[Файл: ${att.name} (${att.mimeType || 'binary'})]`);
+          }
+        }
+        if (attNotes.length > 0) {
+          msgText = `${msgText}
+${attNotes.join('
+')}`.trim();
+        }
       }
-    ]
-  };
+
+      const tok = estimateTokenCount(msgText);
+      if (historyTokens + tok > remainingBudget && selectedMessages.length > 0) {
+        break;
+      }
+
+      historyTokens += tok;
+      selectedMessages.unshift({
+        role: m.senderId === agent.id ? 'assistant' : 'user',
+        content: msgText,
+        text: msgText,
+        senderId: m.senderId,
+        senderName: m.senderName
+      });
+
+      historyItems.unshift({
+        id: m.id,
+        senderId: m.senderId,
+        tokens: tok
+      });
+    }
+  }
+
+  usedTokens += historyTokens;
+  xrayLayers.push({
+    id: 'history',
+    label: 'Окно диалога',
+    tokens: historyTokens,
+    items: historyItems
+  });
 
   return {
-    systemPrompt: systemCombined,
+    systemPrompt: systemSections.join('
+
+'),
     messages: selectedMessages,
-    xray
+    xray: {
+      totalBudget,
+      usedTokens,
+      layers: xrayLayers
+    }
   };
 }
 
-function filterVisibleHistory(messages, agent, targetBus) {
-  const busFiltered = messages.filter((m) => {
-    const msgBus = m.bus || BUS_TYPE.PUBLIC;
-    if (msgBus === BUS_TYPE.PUBLIC) return true;
-    if (msgBus === targetBus) return true;
-    if (msgBus === BUS_TYPE.DIRECT && (m.senderId === agent.id || m.recipientId === agent.id)) {
-      return true;
-    }
-    return false;
-  });
-
-  const mode = agent.historyFilter?.mode || 'all';
-  if (mode === 'last_step') {
-    return busFiltered.slice(-1);
-  }
-  if (mode === 'user_and_selected') {
-    const allowed = new Set([USER_ID, agent.id, ...(agent.historyFilter.allowedSenderIds || [])]);
-    return busFiltered.filter((m) => allowed.has(m.senderId));
-  }
-  return busFiltered;
-}
-
-function formatMessageForContext(msg, supportsVision) {
-  const attachments = Array.isArray(msg.attachments) ? msg.attachments : [];
-  const processedAttachments = attachments.map((att) => {
-    // Матрица совместимости: замена изображений на текстовую заглушку без Vision (ТЗ 9)
-    if (att.kind === 'image' && !supportsVision) {
-      return {
-        ...att,
-        kind: 'text-placeholder',
-        fallbackText: `[Изображение: ${att.name || 'без имени'} — модель не поддерживает Vision]`
-      };
-    }
-    return att;
-  });
-
-  const extraDescriptions = processedAttachments
-    .filter((a) => a.fallbackText)
-    .map((a) => a.fallbackText)
-    .join('\n');
-
-  const text = extraDescriptions ? `${msg.text || ''}\n${extraDescriptions}`.trim() : String(msg.text || '');
-
-  return {
-    id: msg.id,
-    role: msg.senderId === USER_ID ? 'user' : 'assistant',
-    senderId: msg.senderId,
-    senderName: msg.senderName || msg.senderId,
-    text,
-    attachments: processedAttachments
-  };
-}
+export const buildAgentContext = buildContextPackage;
