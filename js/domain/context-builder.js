@@ -8,17 +8,6 @@
 import { BUS_TYPE, USER_ID } from '../core/types.js';
 import { compileAgentSystemPrompt, estimateTokenCount } from './prompt-compiler.js';
 
-/**
- * Собирает контекстный пакет для запроса агента и формирует телеметрию для Context X-Ray.
- * @param {{
- *   agent: Object,
- *   workspace: Object,
- *   userInput?: string,
- *   lastAgentOutput?: string,
- *   studioMode?: 'simple'|'pro',
- *   disabledLayerIds?: string[]
- * }} options
- */
 export function buildContextPackage(options) {
   const {
     agent,
@@ -70,9 +59,7 @@ export function buildContextPackage(options) {
   const memoryItems = [];
   if (!disabledSet.has('layer:memory') && memoryEntries.length > 0) {
     const memLines = memoryEntries.map(([k, v]) => `- ${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
-    const memBlock = `[Memory Bank]
-${memLines.join('
-')}`;
+    const memBlock = ['[Memory Bank]', ...memLines].join('\n');
     const memTok = estimateTokenCount(memBlock);
     systemSections.push(memBlock);
     usedTokens += memTok;
@@ -105,9 +92,7 @@ ${memLines.join('
       });
     }
     if (pinTexts.length > 0) {
-      const pinBlock = `[Pinned Context]
-${pinTexts.join('
-')}`;
+      const pinBlock = ['[Pinned Context]', ...pinTexts].join('\n');
       const pinTok = estimateTokenCount(pinBlock);
       systemSections.push(pinBlock);
       usedTokens += pinTok;
@@ -125,12 +110,18 @@ ${pinTexts.join('
   const rawMessages = Array.isArray(workspace?.messages) ? workspace.messages : [];
   const visibilityMode = agent?.historyVisibility?.mode || 'all';
   const allowedSenders = new Set(agent?.historyVisibility?.allowedSenderIds || []);
-  const supportsVision = Boolean(agent?.capabilities?.vision ?? /vision|gpt-4o|gemini|claude-3|claude-4|vl/i.test(agent?.modelId || ''));
+  const supportsVision = Boolean(
+    agent?.capabilities?.vision ?? /vision|gpt-4o|gemini|claude-3|claude-4|vl/i.test(agent?.modelId || '')
+  );
 
   let filteredMessages = rawMessages.filter((msg) => {
     if (!msg) return false;
-    // Скрытый канал internal видят только агенты, но не посторонние direct-чаты
-    if (msg.bus === BUS_TYPE.DIRECT && msg.senderId !== USER_ID && msg.senderId !== agent.id && msg.targetAgentId !== agent.id) {
+    if (
+      msg.bus === BUS_TYPE.DIRECT &&
+      msg.senderId !== USER_ID &&
+      msg.senderId !== agent.id &&
+      msg.targetAgentId !== agent.id
+    ) {
       return false;
     }
     if (visibilityMode === 'selected') {
@@ -153,24 +144,22 @@ ${pinTexts.join('
       const m = filteredMessages[i];
       let msgText = String(m.text ?? m.content ?? '');
 
-      // Матрица совместимости вложений (ТЗ 9): замена изображений текстовой заглушкой без Vision
       if (Array.isArray(m.attachments) && m.attachments.length > 0) {
         const attNotes = [];
         for (const att of m.attachments) {
           const isImage = String(att.mimeType || '').startsWith('image/');
           if (isImage && !supportsVision) {
-            attNotes.push(`[Изображение "${att.name || 'image'}" заменено текстовой заглушкой: выбранная модель не поддерживает Vision]`);
+            attNotes.push(
+              `[Изображение "${att.name || 'image'}" заменено текстовой заглушкой: выбранная модель не поддерживает Vision]`
+            );
           } else if (att.textContent) {
-            attNotes.push(`[Вложение: ${att.name}]
-${att.textContent}`);
+            attNotes.push(`[Вложение: ${att.name}]\n${att.textContent}`);
           } else {
             attNotes.push(`[Файл: ${att.name} (${att.mimeType || 'binary'})]`);
           }
         }
         if (attNotes.length > 0) {
-          msgText = `${msgText}
-${attNotes.join('
-')}`.trim();
+          msgText = [msgText, ...attNotes].filter(Boolean).join('\n');
         }
       }
 
@@ -205,9 +194,7 @@ ${attNotes.join('
   });
 
   return {
-    systemPrompt: systemSections.join('
-
-'),
+    systemPrompt: systemSections.join('\n\n'),
     messages: selectedMessages,
     xray: {
       totalBudget,
