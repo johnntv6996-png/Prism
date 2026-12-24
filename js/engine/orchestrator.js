@@ -1,313 +1,401 @@
 /**
- * @fileoverview Оркестратор мультиагентной очереди PRISM v1.0 (Этап P2 — ТЗ 4, 5, 6, 8).
- * Управляет явной сущностью очереди с runId и correlationId, остановкой < 100 мс через AbortController,
- * режимами Play / Pause / Step / Stop / Breakpoints / Dry-Run, Fan-out, Barrier и самоисправлением контрактов.
+ * @fileoverview Мультиагентный оркестратор PRISM (ТЗ 4, 5, 6, 8, 14):
+ * - Явная очередь (runId, correlationId), запрет единого флага isGenerating
+ * - Остановка по Stop < 100 мс через AbortController
+ * - Режимы Play / Pause / Step / Stop / Breakpoints / Dry-Run
+ * - Параллельный веер (Fan-out) и барьерная синхронизация (Join/Barrier)
+ * - Исполнение Pre/Post-хуков в Web Worker и фоновые задержки через queue-scheduler worker
+ * - Разделение реальных и оценочных счётчиков токенов и стоимости
  * @module engine/orchestrator
  */
 
-import {
-  AGENT_STATUS,
-  BUS_TYPE,
-  KERNEL_STATUS,
-  USER_ID
-} from '../core/types.js';
-import { evaluateRoutingMatrix } from '../domain/routing-matrix.js';
-import { buildAgentContextPacket } from '../domain/context-builder.js';
+import { AGENT_STATUS, BUS_TYPE, CORE_EVENTS, KERNEL_STATUS, USER_ID } from '../core/types.js';
+import { resolveNextTargets } from '../domain/routing-matrix.js';
+import { buildContextPackage } from '../domain/context-builder.js';
 import { validateAgentOutputContract } from '../domain/schemas.js';
-import {
-  calculateUsageCostUsd,
-  checkExecutionLimits,
-  detectStagnationLoop
-} from '../domain/guardrails.js';
-import { createCheckpointRecord } from './checkpoint-manager.js';
+import { checkExecutionLimits, detectStagnation, estimateSessionCostUsd } from '../domain/guardrails.js';
 import { ExecutionTraceRecorder } from './execution-trace.js';
+import { createCheckpointRecord, rewindWorkspace, branchWorkspace } from './checkpoint-manager.js';
 
 export class ConversationOrchestrator {
-  /**
-   * @param {{
-   *   store: import('../core/state-store.js').StateStore,
-   *   bus: import('../core/event-bus.js').TypedEventBus,
-   *   networkClient: import('../adapters/network-client.js').NetworkClient,
-   *   hooksRunner?: { runPreHook?: Function, runPostHook?: Function } | null,
-   *   stepJitterMs?: number
-   * }} deps
-   */
-  constructor(deps) {
-    this._store = deps.store;
-    this._bus = deps.bus;
-    this._network = deps.networkClient;
-    this._hooks = deps.hooksRunner || null;
-    this._stepJitterMs = Number(deps.stepJitterMs ?? 0);
+  constructor(options) {
+    this._bus = options.bus;
+    this._store = options.store;
+    this._networkClient = options.networkClient;
+    this._workspaceRepo = options.workspaceRepo || null;
+    this._hooksRunner = options.hooksRunner || options.runHookInWorker || null;
+    this._delayFn = options.delayFn || null;
+    this._stepJitterMs = Number(options.stepJitterMs ?? 0);
+    this._trace = new ExecutionTraceRecorder();
 
-    this.trace = new ExecutionTraceRecorder();
-
-    /** @type {{ runId: string, tasks: Array<Object>, abortController: AbortController, completedInWave: string[] } | null} */
-    this._activeQueue = null;
-    this._paused = false;
-    this._stepPermits = 0;
-    /** @type {Array<() => void>} */
-    this._resumeWaiters = [];
+    this._activeRunId = null;
+    this._abortController = null;
+    this._pauseGate = null;
+    this._stepBudget = 0;
   }
 
-  /**
-   * Отправка сообщения пользователя и запуск каскада маршрутизации.
-   * @param {{
-   *   text: string,
-   *   bus?: string,
-   *   recipientId?: string,
-   *   attachments?: Array<Object>,
-   *   manualTargetIds?: string[],
-   *   dryRun?: boolean
-   * }} input
-   */
+  get trace() {
+    return this._trace;
+  }
+
+  get activeRunId() {
+    return this._activeRunId;
+  }
+
+  _syncKernelStatus(status) {
+    const rt = this._store.get('runtime') || {};
+    this._store.set('runtime', {
+      ...rt,
+      kernelStatus: status,
+      coreStatus: status
+    });
+  }
+
+  setBreakpoints(enabled) {
+    const rt = this._store.get('runtime') || {};
+    this._store.set('runtime', {
+      ...rt,
+      breakpointsEnabled: Boolean(enabled),
+      breakpoints: Boolean(enabled)
+    });
+  }
+
   async submitUserMessage(input) {
     const workspace = this._store.get('workspace');
-    const userMessage = {
-      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      senderId: USER_ID,
-      senderName: 'Вы',
-      bus: input.bus || BUS_TYPE.PUBLIC,
-      recipientId: input.recipientId || null,
-      text: String(input.text || '').trim(),
-      attachments: Array.isArray(input.attachments) ? input.attachments : [],
-      createdAt: Date.now()
-    };
-
-    const nextMessages = [...workspace.messages, userMessage];
-    this._store.set('workspace.messages', nextMessages);
-
-    // Автоматический Checkpoint перед запуском очереди (ТЗ 8)
-    if (!input.dryRun) {
-      const autoCp = createCheckpointRecord({
-        workspace: this._store.get('workspace'),
-        runtime: this._store.get('runtime'),
-        auto: true
-      });
-      this._store.set('workspace.checkpoints', [...workspace.checkpoints, autoCp]);
+    if (!workspace) {
+      throw new Error('Активная комната (workspace) не загружена.');
     }
 
-    const initialTargets = evaluateRoutingMatrix({
+    const messageText = typeof input === 'string' ? input : String(input?.text ?? input?.content ?? '');
+    const attachments = Array.isArray(input?.attachments) ? input.attachments : [];
+    const dryRun = Boolean(input?.dryRun);
+    const manualTriggerRuleId = input?.manualTriggerRuleId || null;
+
+    if (!messageText.trim() && attachments.length === 0 && !manualTriggerRuleId) {
+      return null;
+    }
+
+    const now = Date.now();
+    const userMessage = {
+      id: `msg-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      senderId: USER_ID,
+      senderType: USER_ID,
+      senderName: 'Владелец студии',
+      bus: BUS_TYPE.PUBLIC,
+      text: messageText,
+      content: messageText,
+      attachments,
+      createdAt: now,
+      timestamp: now
+    };
+
+    if (dryRun) {
+      return this.runDrySimulation(workspace, userMessage, manualTriggerRuleId);
+    }
+
+    if (this._activeRunId) {
+      this.stop();
+    }
+
+    const autoSnapshot = createCheckpointRecord(workspace, `Перед запросом (${workspace.messages.length + 1})`);
+    const checkpoints = [...(this._store.get('checkpoints') || []), autoSnapshot].slice(-20);
+    this._store.set('checkpoints', checkpoints);
+
+    workspace.messages.push(userMessage);
+    this._decrementTtlPins(workspace);
+    await this._persistWorkspace(workspace);
+
+    const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    this._activeRunId = runId;
+    this._abortController = new AbortController();
+    this._stepBudget = 0;
+
+    // Сброс счётчика шагов текущего запуска (D-09) и инициализация явной очереди
+    this._store.set('runtime', {
+      ...(this._store.get('runtime') || {}),
+      runId,
+      kernelStatus: KERNEL_STATUS.RUNNING,
+      coreStatus: KERNEL_STATUS.RUNNING,
+      stepCount: 0,
+      queueTasks: [],
+      sessionUsage: this._store.get('runtime')?.sessionUsage || {
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        estimatedTokens: 0,
+        actualTokens: 0,
+        costUsd: 0
+      }
+    });
+
+    this._bus?.emit(CORE_EVENTS.QUEUE_STARTED, { runId, workspaceId: workspace.id });
+
+    try {
+      await this._executeQueueLoop(runId, workspace, userMessage, manualTriggerRuleId);
+    } finally {
+      if (this._activeRunId === runId) {
+        this._activeRunId = null;
+        this._abortController = null;
+      }
+    }
+
+    return runId;
+  }
+
+  runDrySimulation(workspace, userMessage, manualTriggerRuleId = null) {
+    const targets = resolveNextTargets({
       message: userMessage,
       agents: workspace.agents,
       rules: workspace.routingRules,
-      stepCount: this._store.get('runtime.stepCount') || 0,
-      manualTargetIds: input.manualTargetIds || []
+      stepNumber: 1,
+      manualTriggerRuleId
     });
 
-    if (input.dryRun) {
-      return this.runDryRun(initialTargets);
-    }
-
-    if (initialTargets.length === 0) {
-      this._store.set('runtime.kernelStatus', KERNEL_STATUS.COMPLETED);
-      return { runId: null, scheduled: [] };
-    }
-
-    return this._startQueue(initialTargets, userMessage.id);
-  }
-
-  /**
-   * Холостой прогон (Dry-Run — ТЗ 4 Трек C): проверяет маршрутизацию и сборку контекста без траты токенов API.
-   * @param {Array<{ agentId: string, targetBus: string, reason: string, ruleId: string }>} targets
-   */
-  runDryRun(targets) {
-    const workspace = this._store.get('workspace');
-    const studio = this._store.get('studio');
-
-    const previewPlan = targets.map((t) => {
+    const plan = targets.map((t) => {
       const agent = workspace.agents.find((a) => a.id === t.agentId);
-      if (!agent) return null;
-      const packet = buildAgentContextPacket({
+      const pkg = buildContextPackage({
         agent,
-        workspace,
-        mode: studio.mode,
-        targetBus: t.targetBus
+        workspace: { ...workspace, messages: [...workspace.messages, userMessage] },
+        userInput: userMessage.text,
+        lastAgentOutput: ''
       });
       return {
         agentId: agent.id,
         agentName: agent.name,
-        targetBus: t.targetBus,
-        reason: t.reason,
         ruleId: t.ruleId,
-        estimatedTokens: packet.xray.usedTokens,
-        xray: packet.xray
+        reason: t.reason,
+        targetBus: t.targetBus,
+        estimatedTokens: pkg.xray.usedTokens,
+        xray: pkg.xray
       };
-    }).filter(Boolean);
-
-    this._bus?.emit('orchestrator:dryrun', { plan: previewPlan });
-    return { dryRun: true, plan: previewPlan };
-  }
-
-  /**
-   * Возобновление выполнения очереди (Play).
-   */
-  play() {
-    this._paused = false;
-    this._stepPermits = 0;
-    if (this._activeQueue) {
-      this._store.set('runtime.kernelStatus', KERNEL_STATUS.RUNNING);
-    }
-    this._flushResumeWaiters();
-  }
-
-  /**
-   * Пауза очереди (Pause).
-   */
-  pause() {
-    this._paused = true;
-    if (this._activeQueue) {
-      this._store.set('runtime.kernelStatus', KERNEL_STATUS.PAUSED);
-    }
-  }
-
-  /**
-   * Выполнение ровно одного шага очереди (Step — ТЗ 5 PR-CHAT-04).
-   */
-  step() {
-    this._paused = true;
-    this._stepPermits += 1;
-    if (this._activeQueue) {
-      this._store.set('runtime.kernelStatus', KERNEL_STATUS.STEPPING);
-    }
-    this._flushResumeWaiters();
-  }
-
-  /**
-   * Мгновенная остановка очереди (< 100 мс через AbortController — ТЗ 5, 14).
-   */
-  stop() {
-    if (!this._activeQueue) {
-      this._store.set('runtime.kernelStatus', KERNEL_STATUS.IDLE);
-      return;
-    }
-    this._store.set('runtime.kernelStatus', KERNEL_STATUS.ABORTING);
-    this._activeQueue.abortController.abort();
-    this._activeQueue.tasks.length = 0;
-    this._paused = false;
-    this._stepPermits = 0;
-    this._flushResumeWaiters();
-    this._activeQueue = null;
-    this._store.set('runtime.activeRunId', null);
-    this._store.set('runtime.kernelStatus', KERNEL_STATUS.IDLE);
-  }
-
-  async _startQueue(initialTargets, initiatorMessageId) {
-    // Отменяем предыдущий запуск, если он ещё активен; устаревший запрос не сможет изменить статус нового (ТЗ 5)
-    if (this._activeQueue) {
-      this._activeQueue.abortController.abort();
-    }
-
-    const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const abortController = new AbortController();
-
-    const queueCtx = {
-      runId,
-      abortController,
-      completedInWave: [],
-      tasks: initialTargets.map((t) => ({
-        ...t,
-        initiatorId: initiatorMessageId,
-        correlationId: `corr-${runId}-${Math.random().toString(36).slice(2, 7)}`
-      }))
-    };
-
-    this._activeQueue = queueCtx;
-    this._store.patch('runtime', {
-      activeRunId: runId,
-      kernelStatus: KERNEL_STATUS.RUNNING
     });
 
-    try {
-      while (queueCtx.tasks.length > 0) {
-        if (abortController.signal.aborted || this._activeQueue?.runId !== runId) {
-          break;
-        }
+    this._bus?.emit('orchestrator:dryrun', { plan });
+    return { dryRun: true, plan };
+  }
 
-        // Проверка режима Breakpoints или ручной паузы
-        const breakpointsOn = Boolean(this._store.get('workspace.breakpoints'));
-        if (breakpointsOn && this._stepPermits === 0) {
-          this._paused = true;
-          this._store.set('runtime.kernelStatus', KERNEL_STATUS.PAUSED);
-        }
+  play() {
+    const rt = this._store.get('runtime') || {};
+    if (rt.kernelStatus === KERNEL_STATUS.PAUSED) {
+      this._stepBudget = 0;
+      this._syncKernelStatus(KERNEL_STATUS.RUNNING);
+      this._releasePauseGate();
+    }
+  }
 
-        if (this._paused) {
-          if (this._stepPermits > 0) {
-            this._stepPermits -= 1;
-            this._store.set('runtime.kernelStatus', KERNEL_STATUS.STEPPING);
-          } else {
-            await this._waitForResume(abortController.signal);
-            if (abortController.signal.aborted || this._activeQueue?.runId !== runId) break;
+  pause() {
+    const rt = this._store.get('runtime') || {};
+    if ([KERNEL_STATUS.RUNNING, KERNEL_STATUS.STEPPING].includes(rt.kernelStatus)) {
+      this._syncKernelStatus(KERNEL_STATUS.PAUSED);
+      this._bus?.emit(CORE_EVENTS.QUEUE_PAUSED, { runId: this._activeRunId });
+    }
+  }
+
+  step() {
+    const rt = this._store.get('runtime') || {};
+    if (rt.kernelStatus === KERNEL_STATUS.PAUSED) {
+      this._stepBudget = 1;
+      this._syncKernelStatus(KERNEL_STATUS.STEPPING);
+      this._releasePauseGate();
+    }
+  }
+
+  stop() {
+    const runId = this._activeRunId;
+    if (this._abortController) {
+      this._syncKernelStatus(KERNEL_STATUS.ABORTING);
+      this._abortController.abort();
+    }
+    this._releasePauseGate();
+    this._activeRunId = null;
+
+    const rt = this._store.get('runtime') || {};
+    const agentStatuses = { ...(rt.agentStatuses || {}) };
+    for (const key of Object.keys(agentStatuses)) {
+      agentStatuses[key] = AGENT_STATUS.STANDBY;
+    }
+
+    this._store.set('runtime', {
+      ...rt,
+      runId: null,
+      kernelStatus: KERNEL_STATUS.IDLE,
+      coreStatus: KERNEL_STATUS.IDLE,
+      agentStatuses
+    });
+
+    this._bus?.emit(CORE_EVENTS.QUEUE_ABORTED, { runId });
+  }
+
+  async rewindToMessage(messageId) {
+    const workspace = this._store.get('workspace');
+    if (!workspace) return null;
+    if (this._activeRunId) this.stop();
+
+    const { workspace: nextWs, autoCheckpoint } = rewindWorkspace(workspace, messageId);
+    const checkpoints = [...(this._store.get('checkpoints') || []), autoCheckpoint].slice(-20);
+    this._store.set('checkpoints', checkpoints);
+    await this._persistWorkspace(nextWs);
+    return nextWs;
+  }
+
+  async branchFromMessage(messageId, newName) {
+    const workspace = this._store.get('workspace');
+    if (!workspace) return null;
+    const branched = branchWorkspace(workspace, messageId, newName);
+    if (this._workspaceRepo) {
+      await this._workspaceRepo.save(branched);
+    }
+    await this._persistWorkspace(branched);
+    return branched;
+  }
+
+  async _executeQueueLoop(runId, workspace, initialMessage, manualTriggerRuleId) {
+    const signal = this._abortController.signal;
+    const completedInTurn = [];
+    const recentAgentReplies = [];
+    let lastAgentOutput = '';
+    let localStepCount = 0;
+
+    const initialTargets = resolveNextTargets({
+      message: initialMessage,
+      agents: workspace.agents,
+      rules: workspace.routingRules,
+      stepNumber: 1,
+      completedAgentIdsInTurn: completedInTurn,
+      manualTriggerRuleId
+    });
+
+    const queue = [...initialTargets];
+    this._updateQueueTasks(queue);
+
+    while (queue.length > 0) {
+      if (signal.aborted || this._activeRunId !== runId) {
+        return;
+      }
+
+      const rt = this._store.get('runtime') || {};
+      const sessionUsage = rt.sessionUsage || { totalTokens: 0, costUsd: 0 };
+
+      const limitCheck = checkExecutionLimits({
+        stepCount: localStepCount,
+        maxAutoSteps: workspace.limits?.maxAutoSteps ?? 8,
+        totalTokens: sessionUsage.totalTokens,
+        maxSessionTokens: workspace.limits?.maxSessionTokens,
+        totalCostUsd: sessionUsage.costUsd,
+        maxSessionCostUsd: workspace.limits?.maxSessionCostUsd
+      });
+
+      if (limitCheck.exceeded) {
+        this._haltQueue(runId, limitCheck.reason);
+        return;
+      }
+
+      const stagnationCheck = detectStagnation(
+        recentAgentReplies,
+        workspace.limits?.stagnationWindow ?? 3
+      );
+      if (stagnationCheck.stagnated) {
+        this._syncKernelStatus(KERNEL_STATUS.PAUSED);
+        this._bus?.emit(CORE_EVENTS.QUEUE_PAUSED, { runId, reason: stagnationCheck.reason });
+        await this._waitWhilePaused(signal);
+        if (signal.aborted || this._activeRunId !== runId) return;
+      }
+
+      if (rt.breakpointsEnabled || rt.kernelStatus === KERNEL_STATUS.PAUSED) {
+        if (this._stepBudget > 0) {
+          this._stepBudget -= 1;
+        } else {
+          this._syncKernelStatus(KERNEL_STATUS.PAUSED);
+          this._bus?.emit(CORE_EVENTS.QUEUE_PAUSED, { runId, reason: 'Breakpoint' });
+          await this._waitWhilePaused(signal);
+          if (signal.aborted || this._activeRunId !== runId) return;
+        }
+      }
+
+      // Проверяем, можно ли объединить последовательные задачи в параллельный веер (Fan-out)
+      const batch = [queue.shift()];
+      while (queue.length > 0 && queue[0].ruleId === batch[0].ruleId) {
+        batch.push(queue.shift());
+      }
+      this._updateQueueTasks(queue);
+
+      const batchResults = await Promise.all(
+        batch.map(async (task) => {
+          localStepCount += 1;
+          const stepNumber = localStepCount;
+          this._store.set('runtime', {
+            ...(this._store.get('runtime') || {}),
+            stepCount: localStepCount
+          });
+
+          const res = await this._runSingleAgentStep({
+            runId,
+            workspace,
+            task,
+            stepNumber,
+            userInput: initialMessage.text,
+            lastAgentOutput,
+            signal
+          });
+          return { task, res };
+        })
+      );
+
+      for (const { task, res } of batchResults) {
+        if (signal.aborted || this._activeRunId !== runId) return;
+
+        if (!res.ok) {
+          if (workspace.limits?.errorPolicy === 'continue') {
+            continue;
           }
+          this._haltQueue(runId, res.error);
+          return;
         }
 
-        const workspace = this._store.get('workspace');
-        const runtime = this._store.get('runtime');
+        completedInTurn.push(task.agentId);
+        lastAgentOutput = res.message.text;
+        recentAgentReplies.push(res.message.text);
 
-        // Проверка лимитов шагов/токенов/стоимости (ТЗ 8)
-        const limitCheck = checkExecutionLimits({
-          stepCount: runtime.stepCount,
-          maxAutoSteps: workspace.maxAutoSteps,
-          totalTokens: runtime.totalTokens,
-          estimatedCostUsd: runtime.estimatedCostUsd
+        const nextTargets = resolveNextTargets({
+          message: res.message,
+          agents: workspace.agents,
+          rules: workspace.routingRules,
+          stepNumber: localStepCount + 1,
+          completedAgentIdsInTurn: completedInTurn
         });
 
-        if (!limitCheck.allowed) {
-          this._store.set('runtime.kernelStatus', KERNEL_STATUS.HALTED);
-          this._bus?.emit('orchestrator:halted', { runId, reason: limitCheck.reason });
-          break;
+        for (const next of nextTargets) {
+          if (!queue.some((q) => q.agentId === next.agentId && q.ruleId === next.ruleId)) {
+            queue.push(next);
+          }
         }
+        this._updateQueueTasks(queue);
 
-        // Проверка детектора зацикливания (Stagnation Guard — ТЗ 8)
-        const recentAgentMsgs = workspace.messages.filter((m) => m.senderId !== USER_ID);
-        const stagnation = detectStagnationLoop(recentAgentMsgs);
-        if (stagnation.stagnated) {
-          this._paused = true;
-          this._store.set('runtime.kernelStatus', KERNEL_STATUS.PAUSED);
-          this._bus?.emit('orchestrator:stagnation', { runId, ...stagnation });
-          await this._waitForResume(abortController.signal);
-          if (abortController.signal.aborted || this._activeQueue?.runId !== runId) break;
+        if (queue.length > 0 && this._stepJitterMs > 0) {
+          await this._sleepWithWorkerOrTimer(this._stepJitterMs, signal);
         }
-
-        const task = queueCtx.tasks.shift();
-        await this._executeSingleTask(queueCtx, task);
-
-        if (this._stepJitterMs > 0 && queueCtx.tasks.length > 0 && !abortController.signal.aborted) {
-          await new Promise((r) => setTimeout(r, this._stepJitterMs));
-        }
-      }
-
-      if (this._activeQueue?.runId === runId && !abortController.signal.aborted) {
-        const curStatus = this._store.get('runtime.kernelStatus');
-        if (curStatus !== KERNEL_STATUS.HALTED) {
-          this._store.set('runtime.kernelStatus', KERNEL_STATUS.COMPLETED);
-        }
-      }
-    } finally {
-      if (this._activeQueue?.runId === runId) {
-        this._activeQueue = null;
-        this._store.set('runtime.activeRunId', null);
       }
     }
 
-    return { runId };
+    if (!signal.aborted && this._activeRunId === runId) {
+      this._syncKernelStatus(KERNEL_STATUS.COMPLETED);
+      this._bus?.emit(CORE_EVENTS.QUEUE_COMPLETED, { runId });
+    }
   }
 
-  async _executeSingleTask(queueCtx, task) {
-    const { runId, abortController } = queueCtx;
-    const workspace = this._store.get('workspace');
-    const studio = this._store.get('studio');
+  async _runSingleAgentStep({ runId, workspace, task, stepNumber, userInput, lastAgentOutput, signal }) {
     const agent = workspace.agents.find((a) => a.id === task.agentId);
-    if (!agent) return;
+    if (!agent) {
+      return { ok: false, error: `Агент "${task.agentId}" не найден в комнате.` };
+    }
 
-    const provider =
-      studio.providers.find((p) => p.id === agent.providerId) || { id: 'mock', protocol: 'mock' };
-
-    const spanId = this.trace.startSpan({
+    const correlationId = `corr-${runId}-${Math.random().toString(36).slice(2, 7)}`;
+    const span = this._trace.startSpan({
       runId,
-      correlationId: task.correlationId,
+      correlationId,
       agentId: agent.id,
       agentName: agent.name,
-      initiatorId: task.initiatorId,
+      initiatorId: task.ruleId,
       ruleId: task.ruleId,
       reason: task.reason,
       targetBus: task.targetBus
@@ -315,213 +403,319 @@ export class ConversationOrchestrator {
 
     this._setAgentStatus(agent.id, AGENT_STATUS.PREPARING_CONTEXT);
 
-    const packet = buildAgentContextPacket({
+    // Pre-Hook в изолированном Web Worker (ТЗ 5 PR-CHAT-06, D-13)
+    let effectiveUserInput = userInput;
+    if (agent.preHookCode && this._hooksRunner) {
+      try {
+        const preOut = await this._hooksRunner(agent.preHookCode, {
+          phase: 'pre',
+          userInput,
+          lastAgentOutput,
+          agentId: agent.id
+        });
+        if (typeof preOut === 'string') {
+          effectiveUserInput = preOut;
+        }
+      } catch (err) {
+        this._setAgentStatus(agent.id, AGENT_STATUS.ERROR);
+        this._trace.finishSpan(span.spanId, { status: 'error', error: `Pre-Hook: ${err.message}` });
+        return { ok: false, error: `Ошибка Pre-Hook узла ${agent.name}: ${err.message}` };
+      }
+    }
+
+    const ctxPkg = buildContextPackage({
       agent,
       workspace,
-      mode: studio.mode,
-      targetBus: task.targetBus
+      userInput: effectiveUserInput,
+      lastAgentOutput
     });
 
-    // Создаём заготовку сообщения для инкрементального стриминга в ленту (ТЗ 5 PR-CHAT-05)
-    const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const draftMessage = {
-      id: msgId,
-      senderId: agent.id,
-      senderName: agent.name,
-      bus: task.targetBus,
-      text: '',
-      streaming: true,
-      createdAt: Date.now()
+    const studio = this._store.get('studio') || {};
+    const providers = studio.providers || [];
+    const primaryProvider = providers.find((p) => p.id === agent.providerId) || {
+      id: 'mock-provider',
+      protocol: 'mock'
     };
 
-    this._store.set('workspace.messages', [...this._store.get('workspace.messages'), draftMessage]);
+    const now = Date.now();
+    const agentMsg = {
+      id: `msg-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      senderId: agent.id,
+      senderType: 'agent',
+      senderName: agent.name,
+      bus: task.targetBus || BUS_TYPE.PUBLIC,
+      text: '',
+      content: '',
+      streaming: true,
+      isStreaming: true,
+      aborted: false,
+      createdAt: now,
+      timestamp: now
+    };
+
+    workspace.messages.push(agentMsg);
+    await this._persistWorkspace(workspace);
+
     this._setAgentStatus(agent.id, AGENT_STATUS.STREAMING);
 
-    try {
-      let result = await this._network.streamCompletion({
-        provider,
-        agent,
-        systemPrompt: packet.systemPrompt,
-        messages: packet.messages,
-        signal: abortController.signal,
-        correlationId: task.correlationId,
+    const invokeProvider = async (prov, modelId, corrId, msgs) => {
+      return this._networkClient.streamAgentCompletion({
+        provider: prov,
+        agent: { ...agent, modelId },
+        systemPrompt: ctxPkg.systemPrompt,
+        messages: msgs,
+        signal,
+        correlationId: corrId,
         onChunk: (delta) => {
-          if (this._activeQueue?.runId !== runId) return;
-          this._appendMessageChunk(msgId, delta);
+          if (signal.aborted || this._activeRunId !== runId) return;
+          agentMsg.text += delta;
+          agentMsg.content = agentMsg.text;
+          this._store.set('workspace', { ...workspace });
         }
       });
+    };
 
-      // Изоляция устаревшего запроса (ТЗ 5)
-      if (this._activeQueue?.runId !== runId || abortController.signal.aborted) {
-        return;
+    try {
+      let result;
+      try {
+        result = await invokeProvider(primaryProvider, agent.modelId, correlationId, ctxPkg.messages);
+      } catch (primaryErr) {
+        if (primaryErr?.name === 'AbortError') throw primaryErr;
+        // Индивидуальный Fallback провайдер/модель агента (ТЗ 6)
+        if (agent.fallbackProviderId || agent.fallbackModelId) {
+          const fbProvider =
+            providers.find((p) => p.id === (agent.fallbackProviderId || agent.providerId)) || primaryProvider;
+          const fbModel = agent.fallbackModelId || agent.modelId;
+          agentMsg.text = '';
+          agentMsg.content = '';
+          result = await invokeProvider(fbProvider, fbModel, `${correlationId}-fallback`, ctxPkg.messages);
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      if (signal.aborted || this._activeRunId !== runId) {
+        agentMsg.streaming = false;
+        agentMsg.isStreaming = false;
+        agentMsg.aborted = true;
+        return { ok: false, error: 'Запрос прерван.' };
+      }
+
+      let finalText = result.text;
+
+      // Проверка выходного контракта и 1 автозапрос на исправление (ТЗ 6)
+      const check = validateAgentOutputContract(finalText, agent.outputContract);
+      if (!check.valid && agent.outputContract?.autoRepair) {
+        agentMsg.text = '';
+        agentMsg.content = '';
+        const repairMessages = [
+          ...ctxPkg.messages,
+          { role: 'assistant', text: finalText, content: finalText },
+          {
+            role: 'user',
+            text: `Твой предыдущий ответ нарушил ожидаемый формат (${check.reason}). Исправь ответ строго по формату без лишних пояснений.`,
+            content: `Твой предыдущий ответ нарушил ожидаемый формат (${check.reason}). Исправь ответ строго по формату без лишних пояснений.`
+          }
+        ];
+        const repairRes = await invokeProvider(
+          primaryProvider,
+          agent.modelId,
+          `${correlationId}-repair`,
+          repairMessages
+        );
+        finalText = repairRes.text;
       }
 
       this._setAgentStatus(agent.id, AGENT_STATUS.POST_PROCESSING);
 
-      // Проверка выходного контракта и 1 автозапрос на самоисправление при нарушении (ТЗ 6)
-      const contractCheck = validateAgentOutputContract(result.text, agent.outputContract);
-      if (!contractCheck.valid && agent.outputContract?.autoRepair) {
-        const repairMessages = [
-          ...packet.messages,
-          { role: 'assistant', text: result.text },
-          {
-            role: 'user',
-            text: `Нарушен контракт формата ответа (${contractCheck.reason}). Исправь ответ строго в требуемом формате.`
-          }
-        ];
-        result = await this._network.streamCompletion({
-          provider,
-          agent,
-          systemPrompt: packet.systemPrompt,
-          messages: repairMessages,
-          signal: abortController.signal,
-          correlationId: `${task.correlationId}-repair`
+      // Post-Hook в изолированном Web Worker
+      if (agent.postHookCode && this._hooksRunner) {
+        finalText = await this._hooksRunner(agent.postHookCode, {
+          phase: 'post',
+          text: finalText,
+          agentId: agent.id
         });
       }
 
-      // Обработка служебного тега <memory_write key="...">value</memory_write> (ТЗ 8)
-      const cleanedText = this._extractAndApplyMemoryWrites(result.text);
+      // Обработка служебного тега <memory_write> (ТЗ 8)
+      finalText = this._extractAndApplyMemoryWrites(workspace, finalText);
 
-      // Пользовательский Post-Hook в изолированном Web Worker (если подключён)
-      const finalText =
-        typeof this._hooks?.runPostHook === 'function'
-          ? await this._hooks.runPostHook(agent.id, cleanedText)
-          : cleanedText;
+      agentMsg.text = finalText;
+      agentMsg.content = finalText;
+      agentMsg.streaming = false;
+      agentMsg.isStreaming = false;
 
-      this._finalizeMessage(msgId, finalText);
-      this._setAgentStatus(agent.id, AGENT_STATUS.DONE);
+      // Раздельный учёт реальных и оценочных счётчиков токенов и стоимости (ТЗ 8, D-10)
+      const inTok = Number(result.usage?.inputTokens ?? result.usage?.promptTokens ?? 0);
+      const outTok = Number(result.usage?.outputTokens ?? result.usage?.completionTokens ?? 0);
+      const stepTokens = inTok + outTok;
+      const stepCost = estimateSessionCostUsd({ inputTokens: inTok, outputTokens: outTok });
+      const isEst = Boolean(result.isEstimatedUsage);
 
-      // Уменьшаем счётчики TTL Pins и обновляем телеметрию шага
-      this._decrementTtlPins();
-      const addedTokens = (result.usage?.inputTokens || 0) + (result.usage?.outputTokens || 0);
-      const addedCost = calculateUsageCostUsd(result.usage || {}, provider.pricing);
+      const rt = this._store.get('runtime') || {};
+      const prevUsage = rt.sessionUsage || {
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        estimatedTokens: 0,
+        actualTokens: 0,
+        costUsd: 0
+      };
 
-      this._store.patch('runtime', {
-        stepCount: (this._store.get('runtime.stepCount') || 0) + 1,
-        totalTokens: (this._store.get('runtime.totalTokens') || 0) + addedTokens,
-        estimatedCostUsd: Number(((this._store.get('runtime.estimatedCostUsd') || 0) + addedCost).toFixed(6))
+      this._store.set('runtime', {
+        ...rt,
+        sessionUsage: {
+          promptTokens: prevUsage.promptTokens + inTok,
+          completionTokens: prevUsage.completionTokens + outTok,
+          totalTokens: prevUsage.totalTokens + stepTokens,
+          estimatedTokens: prevUsage.estimatedTokens + (isEst ? stepTokens : 0),
+          actualTokens: prevUsage.actualTokens + (isEst ? 0 : stepTokens),
+          costUsd: Number((prevUsage.costUsd + stepCost).toFixed(6))
+        }
       });
 
-      this.trace.finishSpan(spanId, { status: 'done', usage: result.usage });
-      this._store.set('runtime.executionTrace', this.trace.list());
+      this._setAgentStatus(agent.id, AGENT_STATUS.DONE);
+      this._trace.finishSpan(span.spanId, {
+        status: 'done',
+        inputTokens: inTok,
+        outputTokens: outTok
+      });
 
-      queueCtx.completedInWave.push(agent.id);
+      await this._persistWorkspace(workspace);
+      this._bus?.emit(CORE_EVENTS.QUEUE_STEP, { runId, stepNumber, agentId: agent.id });
 
-      // Оценка следующих правил матрицы маршрутизации (цепочки, Fan-out, Barrier)
-      const producedMsg = this._store.get('workspace.messages').find((m) => m.id === msgId);
-      if (producedMsg) {
-        const nextTargets = evaluateRoutingMatrix({
-          message: producedMsg,
-          agents: this._store.get('workspace.agents'),
-          rules: this._store.get('workspace.routingRules'),
-          stepCount: this._store.get('runtime.stepCount'),
-          completedInWave: queueCtx.completedInWave
-        });
+      return { ok: true, message: agentMsg };
+    } catch (err) {
+      agentMsg.streaming = false;
+      agentMsg.isStreaming = false;
+      if (err?.name === 'AbortError' || signal.aborted) {
+        agentMsg.aborted = true;
+        this._setAgentStatus(agent.id, AGENT_STATUS.STANDBY);
+        this._trace.finishSpan(span.spanId, { status: 'aborted' });
+        await this._persistWorkspace(workspace);
+        return { ok: false, error: 'Операция остановлена пользователем.' };
+      }
 
-        for (const nt of nextTargets) {
-          queueCtx.tasks.push({
-            ...nt,
-            initiatorId: msgId,
-            correlationId: `corr-${runId}-${Math.random().toString(36).slice(2, 7)}`
-          });
+      agentMsg.text = `[Ошибка узла ${agent.name}]: ${err.message}`;
+      agentMsg.content = agentMsg.text;
+      agentMsg.isError = true;
+      this._setAgentStatus(agent.id, AGENT_STATUS.ERROR);
+      this._trace.finishSpan(span.spanId, { status: 'error', error: err.message });
+      await this._persistWorkspace(workspace);
+      return { ok: false, error: err.message };
+    }
+  }
+
+  _extractAndApplyMemoryWrites(workspace, text) {
+    const regex = /<memory_write>([\s\S]*?)<\/memory_write>/gi;
+    let cleaned = String(text ?? '');
+    let match;
+
+    while ((match = regex.exec(cleaned)) !== null) {
+      const payload = match[1].trim();
+      try {
+        const parsed = JSON.parse(payload);
+        if (parsed && typeof parsed === 'object') {
+          workspace.memoryBank = { ...(workspace.memoryBank || {}), ...parsed };
+        }
+      } catch {
+        const eqIdx = payload.indexOf('=');
+        if (eqIdx > 0) {
+          const k = payload.slice(0, eqIdx).trim();
+          const v = payload.slice(eqIdx + 1).trim();
+          workspace.memoryBank = { ...(workspace.memoryBank || {}), [k]: v };
         }
       }
-    } catch (err) {
-      if (err?.name === 'AbortError' || abortController.signal.aborted) {
-        this._finalizeMessage(msgId, null, true);
-        this._setAgentStatus(agent.id, AGENT_STATUS.STANDBY);
-        this.trace.finishSpan(spanId, { status: 'aborted' });
-        this._store.set('runtime.executionTrace', this.trace.list());
-        return;
-      }
-
-      this._finalizeMessage(msgId, `[Ошибка узла ${agent.name}]: ${err.message}`, true);
-      this._setAgentStatus(agent.id, AGENT_STATUS.ERROR);
-      this.trace.finishSpan(spanId, { status: 'error', error: err.message });
-      this._store.set('runtime.executionTrace', this.trace.list());
-
-      // Политика продолжения при ошибке на уровне комнаты (ТЗ 5)
-      if (workspace.errorPolicy === 'halt') {
-        queueCtx.tasks.length = 0;
-        this._store.set('runtime.kernelStatus', KERNEL_STATUS.HALTED);
-      }
     }
+
+    return cleaned.replace(regex, '').trim();
   }
 
-  _extractAndApplyMemoryWrites(text) {
-    let output = String(text || '');
-    const regex = /<memory_write\s+key=["']([^"']+)["']\s*>([\s\S]*?)<\/memory_write>/gi;
-    const currentMemory = { ...(this._store.get('workspace.memoryBank') || {}) };
-    let changed = false;
-
-    output = output.replace(regex, (_, key, val) => {
-      currentMemory[key.trim()] = val.trim();
-      changed = true;
-      return '';
-    });
-
-    if (changed) {
-      this._store.set('workspace.memoryBank', currentMemory);
-    }
-    return output.trim();
-  }
-
-  _decrementTtlPins() {
-    const pins = this._store.get('workspace.ttlPins') || [];
-    if (pins.length === 0) return;
-    const updated = pins
-      .map((p) => ({ ...p, remainingSteps: (p.remainingSteps ?? 1) - 1 }))
-      .filter((p) => p.remainingSteps > 0);
-    this._store.set('workspace.ttlPins', updated);
+  _decrementTtlPins(workspace) {
+    if (!Array.isArray(workspace.ttlPins)) return;
+    workspace.ttlPins = workspace.ttlPins
+      .map((pin) => ({ ...pin, remainingSteps: Number(pin.remainingSteps ?? 1) - 1 }))
+      .filter((pin) => pin.remainingSteps > 0);
   }
 
   _setAgentStatus(agentId, status) {
-    const map = { ...(this._store.get('runtime.agentStatuses') || {}), [agentId]: status };
-    this._store.set('runtime.agentStatuses', map);
+    const rt = this._store.get('runtime') || {};
+    this._store.set('runtime', {
+      ...rt,
+      agentStatuses: {
+        ...(rt.agentStatuses || {}),
+        [agentId]: status
+      }
+    });
   }
 
-  _appendMessageChunk(msgId, delta) {
-    const msgs = this._store.get('workspace.messages');
-    const idx = msgs.findIndex((m) => m.id === msgId);
-    if (idx === -1) return;
-    const next = [...msgs];
-    next[idx] = { ...next[idx], text: `${next[idx].text}${delta}` };
-    this._store.set('workspace.messages', next);
+  _updateQueueTasks(queue) {
+    const rt = this._store.get('runtime') || {};
+    this._store.set('runtime', {
+      ...rt,
+      queueTasks: queue.map((q) => ({ agentId: q.agentId, ruleId: q.ruleId, reason: q.reason }))
+    });
   }
 
-  _finalizeMessage(msgId, finalText, aborted = false) {
-    const msgs = this._store.get('workspace.messages');
-    const idx = msgs.findIndex((m) => m.id === msgId);
-    if (idx === -1) return;
-    const next = [...msgs];
-    next[idx] = {
-      ...next[idx],
-      text: finalText !== null ? finalText : next[idx].text,
-      streaming: false,
-      aborted: Boolean(aborted)
-    };
-    this._store.set('workspace.messages', next);
+  _haltQueue(runId, reason) {
+    this._syncKernelStatus(KERNEL_STATUS.HALTED);
+    this._bus?.emit(CORE_EVENTS.QUEUE_HALTED, { runId, reason });
+    this._bus?.emit('orchestrator:halted', { runId, reason });
   }
 
-  _waitForResume(signal) {
+  _waitWhilePaused(signal) {
     return new Promise((resolve) => {
       if (signal?.aborted) {
         resolve();
         return;
       }
-      const done = () => {
-        signal?.removeEventListener('abort', done);
+      const onAbort = () => {
+        this._pauseGate = null;
         resolve();
       };
-      this._resumeWaiters.push(done);
-      signal?.addEventListener('abort', done, { once: true });
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this._pauseGate = () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      };
     });
   }
 
-  _flushResumeWaiters() {
-    while (this._resumeWaiters.length > 0) {
-      const fn = this._resumeWaiters.shift();
-      fn?.();
+  _releasePauseGate() {
+    if (typeof this._pauseGate === 'function') {
+      const fn = this._pauseGate;
+      this._pauseGate = null;
+      fn();
+    }
+  }
+
+  _sleepWithWorkerOrTimer(ms, signal) {
+    if (typeof this._delayFn === 'function') {
+      return this._delayFn(ms, signal);
+    }
+    return new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve();
+        return;
+      }
+      const id = setTimeout(() => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      }, ms);
+      const onAbort = () => {
+        clearTimeout(id);
+        resolve();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  async _persistWorkspace(workspace) {
+    this._store.set('workspace', { ...workspace });
+    if (this._workspaceRepo) {
+      await this._workspaceRepo.save(workspace);
     }
   }
 }
+
+export const PrismOrchestrator = ConversationOrchestrator;

@@ -1,10 +1,10 @@
 /**
- * @fileoverview Адаптер IndexedDB с 4 изолированными доменами хранения, карантином битых записей
- * и in-memory фолбэком для Node.js / Private Browsing (ТЗ 10, 13).
+ * @fileoverview Адаптер IndexedDB с 4 изолированными доменами и карантином (ТЗ 10).
+ * Поддерживает прозрачный In-Memory режим для окружения Node.js и автотестов.
  * @module storage/idb-adapter
  */
 
-export const DB_NAME = 'prism_studio_v1';
+export const DB_NAME = 'prism_studio_db';
 export const DB_SCHEMA_VERSION = 1;
 
 export const STORAGE_DOMAINS = Object.freeze({
@@ -15,44 +15,27 @@ export const STORAGE_DOMAINS = Object.freeze({
   QUARANTINE: 'quarantine_records'
 });
 
+const ALL_STORES = Object.values(STORAGE_DOMAINS);
+
 export class IdbAdapter {
-  /**
-   * @param {{ dbName?: string, schemaVersion?: number, forceMemory?: boolean }} [options]
-   */
   constructor(options = {}) {
     this._dbName = options.dbName || DB_NAME;
-    this._schemaVersion = options.schemaVersion || DB_SCHEMA_VERSION;
-    this._forceMemory = Boolean(options.forceMemory) || typeof indexedDB === 'undefined';
-    /** @type {IDBDatabase|null} */
+    this._version = options.version || DB_SCHEMA_VERSION;
+    this._forceMemory = Boolean(options.inMemory || typeof indexedDB === 'undefined');
     this._db = null;
-    /** @type {Map<string, Map<string, any>>} */
-    this._memStores = new Map();
-    for (const store of Object.values(STORAGE_DOMAINS)) {
-      this._memStores.set(store, new Map());
-    }
+    this._memoryStores = new Map(ALL_STORES.map((name) => [name, new Map()]));
   }
 
-  /**
-   * Открытие базы данных и инициализация 4 доменов хранения + карантина (ТЗ 10).
-   */
   async open() {
-    if (this._forceMemory) {
-      return this;
-    }
-    if (this._db) {
-      return this;
-    }
-
-    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
-      navigator.storage.persist().catch(() => {});
-    }
+    if (this._forceMemory) return this;
+    if (this._db) return this;
 
     this._db = await new Promise((resolve, reject) => {
-      const request = indexedDB.open(this._dbName, this._schemaVersion);
+      const request = indexedDB.open(this._dbName, this._version);
 
-      request.onupgradeneeded = (event) => {
-        const db = event.target.result;
-        for (const storeName of Object.values(STORAGE_DOMAINS)) {
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        for (const storeName of ALL_STORES) {
           if (!db.objectStoreNames.contains(storeName)) {
             db.createObjectStore(storeName, { keyPath: 'id' });
           }
@@ -60,24 +43,19 @@ export class IdbAdapter {
       };
 
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error || new Error('Ошибка открытия IndexedDB.'));
+      request.onerror = () => reject(request.error || new Error('Ошибка открытия IndexedDB'));
     });
 
     return this;
   }
 
-  /**
-   * Чтение записи по ключу.
-   * @param {string} storeName
-   * @param {string} id
-   */
   async get(storeName, id) {
-    await this.open();
+    this._assertStore(storeName);
     if (this._forceMemory) {
-      const val = this._memStores.get(storeName)?.get(id);
-      return val === undefined ? null : structuredClone(val);
+      const item = this._memoryStores.get(storeName).get(id);
+      return item ? structuredClone(item) : null;
     }
-
+    await this.open();
     return new Promise((resolve, reject) => {
       const tx = this._db.transaction(storeName, 'readonly');
       const req = tx.objectStore(storeName).get(id);
@@ -86,60 +64,12 @@ export class IdbAdapter {
     });
   }
 
-  /**
-   * Атомарная запись или обновление объекта в домене (ТЗ 10, 15).
-   * @param {string} storeName
-   * @param {{ id: string, [key: string]: any }} record
-   */
-  async put(storeName, record) {
-    if (!record || !record.id) {
-      throw new TypeError(`Запись для "${storeName}" обязана содержать поле id.`);
-    }
-    await this.open();
-    if (this._forceMemory) {
-      this._memStores.get(storeName)?.set(record.id, structuredClone(record));
-      return record;
-    }
-
-    return new Promise((resolve, reject) => {
-      const tx = this._db.transaction(storeName, 'readwrite');
-      tx.objectStore(storeName).put(record);
-      tx.oncomplete = () => resolve(record);
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-
-  /**
-   * Удаление записи по id.
-   * @param {string} storeName
-   * @param {string} id
-   */
-  async delete(storeName, id) {
-    await this.open();
-    if (this._forceMemory) {
-      this._memStores.get(storeName)?.delete(id);
-      return;
-    }
-
-    return new Promise((resolve, reject) => {
-      const tx = this._db.transaction(storeName, 'readwrite');
-      tx.objectStore(storeName).delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  }
-
-  /**
-   * Получение всех записей домена.
-   * @param {string} storeName
-   * @returns {Promise<Array<any>>}
-   */
   async getAll(storeName) {
-    await this.open();
+    this._assertStore(storeName);
     if (this._forceMemory) {
-      return Array.from(this._memStores.get(storeName)?.values() || []).map((v) => structuredClone(v));
+      return Array.from(this._memoryStores.get(storeName).values()).map((v) => structuredClone(v));
     }
-
+    await this.open();
     return new Promise((resolve, reject) => {
       const tx = this._db.transaction(storeName, 'readonly');
       const req = tx.objectStore(storeName).getAll();
@@ -148,47 +78,74 @@ export class IdbAdapter {
     });
   }
 
-  /**
-   * Помещение повреждённой записи в карантин вместо безвозвратного удаления (ТЗ 10).
-   * @param {string} sourceStore
-   * @param {any} rawRecord
-   * @param {string} reason
-   */
-  async quarantine(sourceStore, rawRecord, reason) {
-    const qRecord = {
-      id: `quarantine-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-      sourceStore,
-      reason: String(reason || 'Неизвестная ошибка целостности'),
-      quarantinedAt: Date.now(),
-      payload: rawRecord
-    };
-    await this.put(STORAGE_DOMAINS.QUARANTINE, qRecord);
-    return qRecord;
-  }
-
-  /**
-   * Полная очистка конкретного домена (используется для Panic Wipe — ТЗ 11).
-   * @param {string} storeName
-   */
-  async clearStore(storeName) {
-    await this.open();
-    if (this._forceMemory) {
-      this._memStores.get(storeName)?.clear();
-      return;
+  async put(storeName, record) {
+    this._assertStore(storeName);
+    if (!record || typeof record !== 'object' || !record.id) {
+      throw new Error(`Запись для "${storeName}" обязана содержать поле id.`);
     }
-
+    if (this._forceMemory) {
+      this._memoryStores.get(storeName).set(record.id, structuredClone(record));
+      return record;
+    }
+    await this.open();
     return new Promise((resolve, reject) => {
       const tx = this._db.transaction(storeName, 'readwrite');
-      tx.objectStore(storeName).clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
+      const req = tx.objectStore(storeName).put(record);
+      req.onsuccess = () => resolve(record);
+      req.onerror = () => reject(req.error);
     });
   }
 
-  close() {
-    if (this._db) {
-      this._db.close();
-      this._db = null;
+  async delete(storeName, id) {
+    this._assertStore(storeName);
+    if (this._forceMemory) {
+      this._memoryStores.get(storeName).delete(id);
+      return;
+    }
+    await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = this._db.transaction(storeName, 'readwrite');
+      const req = tx.objectStore(storeName).delete(id);
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async clear(storeName) {
+    this._assertStore(storeName);
+    if (this._forceMemory) {
+      this._memoryStores.get(storeName).clear();
+      return;
+    }
+    await this.open();
+    return new Promise((resolve, reject) => {
+      const tx = this._db.transaction(storeName, 'readwrite');
+      const req = tx.objectStore(storeName).clear();
+      req.onsuccess = () => resolve();
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async moveToQuarantine(sourceStore, corruptRecord, reason) {
+    const quarantineId = `q-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    await this.put(STORAGE_DOMAINS.QUARANTINE, {
+      id: quarantineId,
+      sourceStore,
+      reason: String(reason || 'Неизвестное повреждение схемы'),
+      quarantinedAt: Date.now(),
+      payload: corruptRecord
+    });
+    if (corruptRecord && typeof corruptRecord === 'object' && corruptRecord.id) {
+      await this.delete(sourceStore, corruptRecord.id);
+    }
+    return quarantineId;
+  }
+
+  _assertStore(storeName) {
+    if (!ALL_STORES.includes(storeName)) {
+      throw new Error(`Неизвестный домен хранения IndexedDB: "${storeName}".`);
     }
   }
 }
+
+export const PrismIdbAdapter = IdbAdapter;

@@ -24,15 +24,7 @@ body {
   outline-offset: 2px;
 }
 
-.prism-noscript {
-  padding: var(--space-4);
-  background: var(--status-error);
-  color: #ffffff;
-  text-align: center;
-  font-weight: 600;
-}
-
-.prism-app {
+.prism-shell {
   display: flex;
   flex-direction: column;
   height: 100dvh;
@@ -42,93 +34,36 @@ body {
 }
 
 /* Верхняя транспортная панель (Transport Bar — ТЗ 12) */
-.prism-transport-bar {
+.prism-transport {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
-  height: var(--transport-height);
-  padding: 0 var(--space-3);
+  gap: var(--space-2);
+  min-height: var(--transport-height);
+  padding: var(--space-1) var(--space-3);
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   z-index: var(--z-header);
   flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
-.transport-brand {
+.transport-group {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
-}
-
-.brand-logo {
-  color: var(--accent-primary);
-  font-size: var(--font-size-lg);
-  font-weight: 700;
+  flex-wrap: wrap;
 }
 
 .brand-title {
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  font-size: var(--font-size-sm);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  font-size: var(--font-size-md);
+  color: var(--accent-primary);
 }
 
-.brand-badge {
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 180px;
-}
-
-.transport-controls {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.transport-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin-left: var(--space-2);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  cursor: pointer;
-  user-select: none;
-}
-
-.transport-telemetry {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.telemetry-item {
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  white-space: nowrap;
-}
-
-.transport-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-/* Основная сетка Workbench (DAW / IDE — ТЗ 12) */
-.prism-workbench {
+/* Основная рабочая область DAW/IDE */
+.prism-workspace {
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
@@ -148,25 +83,33 @@ body {
   flex-shrink: 0;
 }
 
-.prism-workspace-panes {
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-
-.workbench-pane {
+.prism-stage {
   display: flex;
   flex-direction: column;
-  flex: 1 1 50%;
+  flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--bg-canvas);
 }
 
-.pane-resizer {
+.prism-feed-container {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+}
+
+.prism-input-container {
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.prism-resizer {
   width: 4px;
   background: var(--border-subtle);
   cursor: col-resize;
@@ -174,8 +117,7 @@ body {
   transition: background-color 0.15s ease;
 }
 
-.pane-resizer:hover,
-.pane-resizer.is-dragging {
+.prism-resizer:hover {
   background: var(--accent-primary);
 }
 
@@ -183,52 +125,29 @@ body {
   display: flex;
   flex-direction: column;
   width: var(--inspector-width);
-  min-width: 240px;
-  max-width: 50vw;
+  min-width: 260px;
+  max-width: 640px;
   background: var(--bg-surface);
   border-left: 1px solid var(--border-subtle);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-
-.prism-bottom-console {
-  height: var(--console-height);
-  min-height: 120px;
-  background: var(--bg-surface);
-  border-top: 1px solid var(--border-subtle);
   overflow: hidden;
   flex-shrink: 0;
 }
 
 /* Правила Simple Mode (ТЗ 3, 12 — скрытие технических панелей без потери состояния) */
-[data-mode="simple"] .prism-activity-bar,
-[data-mode="simple"] #pane-secondary,
-[data-mode="simple"] .pane-resizer,
-[data-mode="simple"] .prism-inspector,
-[data-mode="simple"] .prism-bottom-console,
-[data-mode="simple"] .transport-toggle,
-[data-mode="simple"] #telemetry-worker {
+[data-mode="simple"] .pro-only {
   display: none !important;
 }
 
-[data-mode="simple"] #pane-primary {
-  flex: 1 1 100%;
+[data-mode="simple"] .prism-stage {
   max-width: 960px;
+  width: 100%;
   margin: 0 auto;
   border-left: 1px solid var(--border-subtle);
   border-right: 1px solid var(--border-subtle);
 }
 
-/* Плавающие окна, модальные окна и Command Palette */
-.prism-floating-layer {
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: var(--z-floating);
-}
-
-.prism-modal,
-.prism-command-palette {
+/* Модальный слой */
+.prism-modal-backdrop {
   position: fixed;
   inset: 0;
   display: flex;
@@ -239,20 +158,12 @@ body {
   z-index: var(--z-modal);
 }
 
-.prism-command-palette {
-  align-items: flex-start;
-  padding-top: 10vh;
-  z-index: var(--z-palette);
-}
-
-.prism-modal[hidden],
-.prism-command-palette[hidden],
-.prism-bottom-console[hidden] {
+.prism-modal-backdrop[hidden] {
   display: none !important;
 }
 
 /* Мобильная навигация (< 768px, ширина от 360px — ТЗ 12, 14) */
-.prism-mobile-tabs {
+.prism-mobile-nav {
   display: none;
   height: var(--mobile-tabs-height);
   background: var(--bg-surface);
@@ -260,7 +171,7 @@ body {
   flex-shrink: 0;
 }
 
-.prism-mobile-tabs button {
+.prism-mobile-nav button {
   flex: 1 1 0;
   border: 0;
   background: transparent;
@@ -270,65 +181,45 @@ body {
   cursor: pointer;
 }
 
-.prism-mobile-tabs button.active {
+.prism-mobile-nav button.active {
   color: var(--accent-primary);
   border-top: 2px solid var(--accent-primary);
 }
 
 @media (max-width: 767px) {
   .prism-activity-bar,
-  .pane-resizer,
-  .transport-toggle,
-  #telemetry-steps,
-  #telemetry-worker {
+  .prism-resizer {
     display: none !important;
   }
 
-  .brand-badge {
-    max-width: 100px;
-  }
-
-  .prism-mobile-tabs {
+  .prism-mobile-nav {
     display: flex;
   }
 
-  .prism-workbench {
-    position: relative;
-  }
-
-  .prism-workspace-panes,
+  .prism-stage,
   .prism-inspector {
     width: 100%;
     max-width: 100%;
     min-width: 0;
     border-left: 0;
+    border-right: 0;
   }
 
-  .prism-app[data-mobile-view="chat"] #pane-secondary,
-  .prism-app[data-mobile-view="chat"] .prism-inspector {
+  .prism-shell[data-mobile-tab="chat"] .prism-inspector {
     display: none !important;
   }
 
-  .prism-app[data-mobile-view="chat"] #pane-primary {
-    display: flex !important;
-    max-width: 100%;
-    border: 0;
-  }
-
-  .prism-app[data-mobile-view="agents"] #pane-primary,
-  .prism-app[data-mobile-view="agents"] .prism-inspector {
-    display: none !important;
-  }
-
-  .prism-app[data-mobile-view="agents"] #pane-secondary {
+  .prism-shell[data-mobile-tab="chat"] .prism-stage {
     display: flex !important;
   }
 
-  .prism-app[data-mobile-view="studio"] .prism-workspace-panes {
+  .prism-shell[data-mobile-tab="inspector"] .prism-stage,
+  .prism-shell[data-mobile-tab="studio"] .prism-stage {
     display: none !important;
   }
 
-  .prism-app[data-mobile-view="studio"] .prism-inspector {
+  .prism-shell[data-mobile-tab="inspector"] .prism-inspector,
+  .prism-shell[data-mobile-tab="studio"] .prism-inspector {
     display: flex !important;
   }
 }

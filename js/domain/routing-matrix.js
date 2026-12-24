@@ -1,201 +1,196 @@
 /**
- * @fileoverview Универсальная матрица маршрутизации без хардкода приоритетов (ТЗ 5, 6).
- * Поддерживает линейные цепочки, Fan-out, Join/Barrier и условные переходы.
+ * @fileoverview Универсальная декларативная матрица маршрутизации (Routing Matrix — ТЗ 5, 6).
+ * Чистый слой Domain без хардкода ролей.
  * @module domain/routing-matrix
  */
 
 import { BUS_TYPE, USER_ID } from '../core/types.js';
 
-/**
- * Извлекает явные @упоминания из текста сообщения.
- * @param {string} text
- * @returns {string[]}
- */
-export function extractMentions(text) {
-  const matches = String(text || '').match(/@([a-zA-Z0-9_-]+)/g) || [];
-  return Array.from(new Set(matches.map((m) => m.slice(1))));
-}
-
-/**
- * Вычисляет список узлов-агентов, которые должны запуститься после очередного сообщения.
- * @param {{
- *   message: { id: string, senderId: string, text: string, bus?: string, step?: number },
- *   agents: Array<Object>,
- *   rules: Array<Object>,
- *   stepCount: number,
- *   completedInWave?: string[],
- *   manualTargetIds?: string[]
- * }} params
- * @returns {Array<{ agentId: string, targetBus: string, reason: string, ruleId: string }>}
- */
-export function evaluateRoutingMatrix(params) {
+export function resolveNextTargets(context) {
   const {
     message,
     agents = [],
     rules = [],
-    stepCount = 0,
-    completedInWave = [],
-    manualTargetIds = []
-  } = params;
+    stepNumber = 1,
+    completedAgentIdsInTurn = [],
+    manualTriggerRuleId = null
+  } = context;
 
-  const activeAgentIds = new Set(agents.map((a) => a.id));
-  /** @type {Map<string, { agentId: string, targetBus: string, reason: string, ruleId: string }>} */
-  const scheduled = new Map();
+  const activeAgents = new Map(agents.map((a) => [a.id, a]));
+  if (activeAgents.size === 0) return [];
 
-  const addTarget = (agentId, targetBus, reason, ruleId) => {
-    if (!activeAgentIds.has(agentId)) return;
-    if (agentId === message.senderId) return; // Защита от мгновенного самовызова
-    if (!scheduled.has(agentId)) {
-      scheduled.set(agentId, {
-        agentId,
-        targetBus: targetBus || BUS_TYPE.PUBLIC,
-        reason,
-        ruleId
-      });
-    }
+  const text = String(message?.content ?? message?.text ?? '');
+  const senderId = message?.senderId || USER_ID;
+  const isUserSender = senderId === USER_ID;
+
+  const sortedRules = [...rules]
+    .filter((r) => r && r.enabled !== false)
+    .sort((a, b) => Number(a.priority ?? 100) - Number(b.priority ?? 100));
+
+  const triggers = [];
+  const seenAgentIds = new Set();
+
+  const addTarget = (agentId, ruleId, reason, targetBus = BUS_TYPE.PUBLIC, stopAfterFirst = false) => {
+    if (!activeAgents.has(agentId)) return false;
+    if (agentId === senderId) return false;
+    if (seenAgentIds.has(agentId)) return false;
+    seenAgentIds.add(agentId);
+    triggers.push({ agentId, ruleId, reason, targetBus });
+    return stopAfterFirst;
   };
 
-  // 1. Ручной триггер (если пользователь или кнопка явно запустили конкретных агентов)
-  if (manualTargetIds.length > 0) {
-    for (const targetId of manualTargetIds) {
-      addTarget(targetId, message.bus || BUS_TYPE.PUBLIC, 'Ручной запуск узла', 'manual-trigger');
+  // 1. Ручной триггер (ТЗ 6)
+  if (manualTriggerRuleId) {
+    const rule = sortedRules.find((r) => r.id === manualTriggerRuleId);
+    if (rule) {
+      for (const targetId of rule.targetAgentIds || []) {
+        addTarget(targetId, rule.id, `Ручной триггер: ${rule.name}`, rule.targetBus);
+      }
+      return triggers;
     }
-    return Array.from(scheduled.values());
   }
 
-  // 2. Правила матрицы маршрутизации сверху вниз (как правила фаервола — ТЗ 6)
-  const sortedRules = [...rules]
-    .filter((r) => r.enabled !== false)
-    .sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100));
+  // 2. Явное обращение ко всем (@all)
+  if (/(^|\s)@all\b/i.test(text)) {
+    for (const agent of agents) {
+      addTarget(agent.id, 'builtin-all', 'Обращение ко всем (@all)', BUS_TYPE.PUBLIC);
+    }
+  }
 
-  const mentions = extractMentions(message.text);
+  // 3. Явные упоминания агентов (@id)
+  const mentionMatches = text.matchAll(/(?:^|\s)@([a-zA-Z0-9_-]+)/g);
+  for (const match of mentionMatches) {
+    const mentionedId = match[1];
+    if (mentionedId.toLowerCase() !== 'all' && activeAgents.has(mentionedId)) {
+      addTarget(mentionedId, 'builtin-mention', `Явное упоминание @${mentionedId}`, BUS_TYPE.PUBLIC);
+    }
+  }
 
+  // 4. Декларативная таблица правил (сверху вниз; первое сработавшее правило с флагом stopProcessing или по умолчанию)
   for (const rule of sortedRules) {
-    if (
-      Array.isArray(rule.sourceAgentIds) &&
-      rule.sourceAgentIds.length > 0 &&
-      !rule.sourceAgentIds.includes(message.senderId)
-    ) {
-      continue;
-    }
+    if (rule.conditionType === 'manual') continue;
+    const matched = evaluateRuleCondition(rule, {
+      text,
+      senderId,
+      stepNumber,
+      completedAgentIdsInTurn,
+      activeAgents
+    });
 
-    const matched = matchRuleCondition(rule, message, mentions, stepCount, completedInWave);
-    if (!matched.ok) continue;
+    if (matched.ok) {
+      const candidateIds =
+        rule.conditionType === 'all' && (!rule.targetAgentIds || rule.targetAgentIds.length === 0)
+          ? agents.map((a) => a.id)
+          : rule.targetAgentIds || [];
 
-    if (rule.conditionType === 'all') {
-      for (const agent of agents) {
-        addTarget(agent.id, rule.targetBus, matched.reason, rule.id);
+      for (const targetId of candidateIds) {
+        addTarget(targetId, rule.id, matched.reason, rule.targetBus);
       }
-      continue;
-    }
-
-    if (rule.conditionType === 'mention' && (!rule.targetAgentIds || rule.targetAgentIds.length === 0)) {
-      for (const mentionedId of mentions) {
-        if (mentionedId !== 'all') {
-          addTarget(mentionedId, rule.targetBus, matched.reason, rule.id);
-        }
+      if (rule.stopOnMatch !== false && triggers.length > 0) {
+        break;
       }
-      continue;
-    }
-
-    for (const targetId of rule.targetAgentIds || []) {
-      addTarget(targetId, rule.targetBus, matched.reason, rule.id);
     }
   }
 
-  // 3. Базовое поведение при прямом обращении пользователя, если правила не перехватили маршрут
-  if (scheduled.size === 0 && message.senderId === USER_ID) {
-    if (mentions.includes('all')) {
-      for (const agent of agents) {
-        addTarget(agent.id, BUS_TYPE.PUBLIC, 'Прямое обращение @all', 'builtin-all');
-      }
-    } else if (mentions.length > 0) {
-      for (const mId of mentions) {
-        addTarget(mId, BUS_TYPE.PUBLIC, `Явное упоминание @${mId}`, 'builtin-mention');
-      }
-    } else if (agents.length > 0) {
-      addTarget(agents[0].id, BUS_TYPE.PUBLIC, 'Первый активный агент комнаты', 'builtin-default');
-    }
+  // 5. Fallback для пользователя без упоминаний и совпавших правил -> первый агент
+  if (isUserSender && triggers.length === 0 && agents.length > 0) {
+    addTarget(agents[0].id, 'builtin-default', 'Сообщение пользователя первому агенту', BUS_TYPE.PUBLIC);
   }
 
-  return Array.from(scheduled.values());
+  return triggers;
 }
 
-function matchRuleCondition(rule, message, mentions, stepCount, completedInWave) {
+function evaluateRuleCondition(rule, ctx) {
+  const { text, stepNumber, completedAgentIdsInTurn, activeAgents } = ctx;
+  const val = rule.conditionValue;
+
   switch (rule.conditionType) {
     case 'mention': {
-      const expected = String(rule.conditionValue || '').replace(/^@/, '').trim();
-      if (!expected && mentions.length > 0) {
-        return { ok: true, reason: `Упоминание @${mentions.join(', @')}` };
-      }
-      if (expected && mentions.includes(expected)) {
-        return { ok: true, reason: `Сработало упоминание @${expected}` };
-      }
-      return { ok: false };
+      const targetMention = String(val || '').replace(/^@/, '').trim();
+      if (!targetMention) return { ok: false };
+      const re = new RegExp(`(?:^|\\s)@${escapeRegExp(targetMention)}\\b`, 'i');
+      return re.test(text)
+        ? { ok: true, reason: `Правило «${rule.name}»: упоминание @${targetMention}` }
+        : { ok: false };
     }
 
     case 'all': {
-      if (mentions.includes('all')) {
-        return { ok: true, reason: 'Обращение ко всем (@all)' };
-      }
-      return { ok: false };
+      return /(?:^|\s)@all/i.test(text)
+        ? { ok: true, reason: `Правило «${rule.name}»: обращение @all` }
+        : { ok: false };
     }
 
     case 'keyword_regex': {
-      const pattern = String(rule.conditionValue || '').trim();
+      const pattern = String(val || '').trim();
       if (!pattern) return { ok: false };
       try {
-        const rx = new RegExp(pattern, 'i');
-        if (rx.test(message.text || '')) {
-          return { ok: true, reason: `Совпадение по шаблону /${pattern}/` };
-        }
+        const re = new RegExp(pattern, 'i');
+        return re.test(text)
+          ? { ok: true, reason: `Правило «${rule.name}»: совпадение с /${pattern}/` }
+          : { ok: false };
       } catch {
-        if ((message.text || '').toLowerCase().includes(pattern.toLowerCase())) {
-          return { ok: true, reason: `Совпадение по ключевому слову "${pattern}"` };
-        }
+        return text.toLowerCase().includes(pattern.toLowerCase())
+          ? { ok: true, reason: `Правило «${rule.name}»: ключевое слово "${pattern}"` }
+          : { ok: false };
       }
-      return { ok: false };
     }
 
     case 'json_field': {
-      const [fieldPath, expectedVal] = String(rule.conditionValue || '').split('=').map((s) => s.trim());
+      const [fieldPath, expected] = String(val || '').split('=').map((s) => s.trim());
       if (!fieldPath) return { ok: false };
-      try {
-        const cleaned = String(message.text || '').replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-        const parsed = JSON.parse(cleaned);
-        const actual = fieldPath.split('.').reduce((acc, k) => (acc != null ? acc[k] : undefined), parsed);
-        if (expectedVal === undefined && actual !== undefined) {
-          return { ok: true, reason: `JSON-поле "${fieldPath}" присутствует` };
-        }
-        if (String(actual) === expectedVal) {
-          return { ok: true, reason: `JSON-поле ${fieldPath} == ${expectedVal}` };
-        }
-      } catch {
-        return { ok: false };
+      const parsed = tryExtractJson(text);
+      if (!parsed || typeof parsed !== 'object') return { ok: false };
+      const actual = getByPath(parsed, fieldPath);
+      if (actual === undefined) return { ok: false };
+      if (expected === undefined || String(actual) === expected) {
+        return { ok: true, reason: `Правило «${rule.name}»: JSON ${fieldPath}=${actual}` };
       }
       return { ok: false };
     }
 
     case 'step_number': {
-      const targetStep = Number(rule.conditionValue);
-      if (Number.isFinite(targetStep) && stepCount === targetStep) {
-        return { ok: true, reason: `Достигнут шаг #${targetStep}` };
-      }
-      return { ok: false };
+      const expectedStep = Number(val);
+      return Number.isFinite(expectedStep) && stepNumber === expectedStep
+        ? { ok: true, reason: `Правило «${rule.name}»: шаг №${stepNumber}` }
+        : { ok: false };
     }
 
     case 'barrier': {
-      const required = Array.isArray(rule.barrierWaitForIds) ? rule.barrierWaitForIds : [];
-      if (required.length === 0) return { ok: false };
-      const doneSet = new Set(completedInWave);
-      const allDone = required.every((id) => doneSet.has(id));
-      if (allDone) {
-        return { ok: true, reason: `Барьерная синхронизация (${required.join(' + ')})` };
-      }
-      return { ok: false };
+      const requiredIds = Array.isArray(val)
+        ? val
+        : String(val || '')
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean);
+      const validRequired = requiredIds.filter((id) => activeAgents.has(id));
+      if (validRequired.length === 0) return { ok: false };
+      const completedSet = new Set(completedAgentIdsInTurn);
+      const allReady = validRequired.every((id) => completedSet.has(id));
+      return allReady
+        ? { ok: true, reason: `Барьер «${rule.name}»: завершены (${validRequired.join(', ')})` }
+        : { ok: false };
     }
 
     default:
       return { ok: false };
   }
+}
+
+function tryExtractJson(text) {
+  const trimmed = text.trim();
+  const blockMatch = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = blockMatch ? blockMatch[1].trim() : trimmed;
+  try {
+    return JSON.parse(candidate);
+  } catch {
+    return null;
+  }
+}
+
+function getByPath(obj, path) {
+  return path.split('.').reduce((acc, key) => (acc && typeof acc === 'object' ? acc[key] : undefined), obj);
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

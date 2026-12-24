@@ -1,134 +1,125 @@
 /**
- * @fileoverview Облачный бэкап в приватный GitHub Gist / Private Repo по персональному токену
- * с обязательным DLP-сканированием перед отправкой (ТЗ 3, 10, 11, 15).
+ * @fileoverview Опциональная синхронизация резервных копий с приватным GitHub Gist (ТЗ 10, 11).
+ * Поддерживает шифрование бэкапа мастер-паролем (AES-GCM 256-bit) перед публикацией.
  * @module sync/github-gist-sync
  */
 
 import { scanForSecretLeaks } from '../security/dlp-scanner.js';
-import { createExportPackage, parseAndVerifyImportPackage } from './backup-exporter.js';
+import { computeSha256Hex } from '../storage/asset-pool.js';
+import { encryptWithMasterPassword, decryptWithMasterPassword } from '../security/crypto-vault.js';
 
-const GITHUB_API_BASE = 'https://api.github.com';
-const GIST_FILENAME = 'prism-studio-backup.json';
+export async function pushBackupToGitHubGist(options) {
+  const {
+    githubToken,
+    gistId = null,
+    backupPackage,
+    encryptionPassword = null,
+    description = 'PRISM Studio Encrypted Backup',
+    fetchImpl = globalThis.fetch.bind(globalThis)
+  } = options;
 
-export class GitHubGistSync {
-  /**
-   * @param {{ fetchImpl?: typeof fetch }} [options]
-   */
-  constructor(options = {}) {
-    this._fetch = options.fetchImpl || globalThis.fetch.bind(globalThis);
+  if (!githubToken) {
+    throw new Error('Укажите GitHub Personal Access Token (scope: gist).');
   }
 
-  /**
-   * Публикует или обновляет приватный GitHub Gist с резервной копией Студии/Комнаты (ТЗ 10, 11).
-   * @param {{
-   *   githubToken: string,
-   *   gistId?: string,
-   *   studio?: Object,
-   *   workspace?: Object,
-   *   description?: string
-   * }} options
-   */
-  async pushBackup(options) {
-    const {
-      githubToken,
-      gistId = '',
-      studio,
-      workspace,
-      description = 'PRISM v1.0 Encrypted/Sanitized Backup'
-    } = options;
+  let payloadToUpload = backupPackage;
 
-    if (!githubToken || !String(githubToken).trim()) {
-      throw new Error('Для синхронизации с GitHub Gist укажите персональный токен (PAT с правом gist).');
+  if (encryptionPassword) {
+    const encryptedEnvelope = await encryptWithMasterPassword(
+      JSON.stringify(backupPackage),
+      encryptionPassword
+    );
+    payloadToUpload = {
+      format: 'prism-encrypted-backup-v1',
+      encryptedAt: Date.now(),
+      envelope: encryptedEnvelope
+    };
+  } else {
+    const leakScan = scanForSecretLeaks(backupPackage);
+    if (leakScan.hasLeaks) {
+      throw new Error(
+        `DLP-блокировка перед отправкой в GitHub Gist: найдены секреты (${leakScan.findings.map((f) => f.type).join(', ')}).`
+      );
     }
+  }
 
-    const pkg = await createExportPackage({
-      scope: 'studio',
-      studio,
-      workspace,
-      strictDlp: true
-    });
+  const serialized = JSON.stringify(payloadToUpload, null, 2);
+  const checksum = await computeSha256Hex(serialized);
 
-    const contentStr = JSON.stringify(pkg, null, 2);
+  const endpoint = gistId
+    ? `https://api.github.com/gists/${encodeURIComponent(gistId)}`
+    : 'https://api.github.com/gists';
 
-    // Повторная проверка перед отправкой в сеть (ТЗ 11)
-    const dlp = scanForSecretLeaks(contentStr);
-    if (!dlp.clean) {
-      throw new Error('Публикация в GitHub Gist отменена DLP-сканером: обнаружены незамаскированные ключи.');
-    }
-
-    const method = gistId ? 'PATCH' : 'POST';
-    const url = gistId
-      ? `${GITHUB_API_BASE}/gists/${encodeURIComponent(gistId)}`
-      : `${GITHUB_API_BASE}/gists`;
-
-    const response = await this._fetch(url, {
-      method,
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${githubToken.trim()}`,
-        'Content-Type': 'application/json',
-        'X-GitHub-Api-Version': '2022-11-28'
-      },
-      body: JSON.stringify({
-        description,
-        public: false,
-        files: {
-          [GIST_FILENAME]: {
-            content: contentStr
-          }
+  const response = await fetchImpl(endpoint, {
+    method: gistId ? 'PATCH' : 'POST',
+    headers: {
+      Authorization: `Bearer ${githubToken}`,
+      Accept: 'application/vnd.github+json',
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      description,
+      public: false,
+      files: {
+        'prism-backup.json': {
+          content: serialized
         }
-      })
-    });
-
-    const json = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(`Ошибка GitHub Gist API (HTTP ${response.status}): ${json.message || response.statusText}`);
-    }
-
-    return {
-      ok: true,
-      gistId: json.id,
-      htmlUrl: json.html_url,
-      updatedAt: json.updated_at || new Date().toISOString(),
-      checksum: pkg.checksum
-    };
-  }
-
-  /**
-   * Загружает и проверяет резервную копию из приватного GitHub Gist.
-   * @param {{ githubToken: string, gistId: string }} options
-   */
-  async pullBackup(options) {
-    const { githubToken, gistId } = options;
-    if (!githubToken || !gistId) {
-      throw new Error('Укажите GitHub Token и Gist ID для загрузки бэкапа.');
-    }
-
-    const response = await this._fetch(`${GITHUB_API_BASE}/gists/${encodeURIComponent(gistId.trim())}`, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/vnd.github+json',
-        Authorization: `Bearer ${githubToken.trim()}`,
-        'X-GitHub-Api-Version': '2022-11-28'
       }
-    });
+    })
+  });
 
-    const json = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(`Ошибка загрузки Gist (HTTP ${response.status}): ${json.message || response.statusText}`);
-    }
-
-    const fileEntry = json.files?.[GIST_FILENAME] || Object.values(json.files || {})[0];
-    if (!fileEntry?.content) {
-      throw new Error('В указанном GitHub Gist не найден файл бэкапа PRISM.');
-    }
-
-    const verifiedPkg = await parseAndVerifyImportPackage(fileEntry.content);
-    return {
-      ok: true,
-      gistId: json.id,
-      updatedAt: json.updated_at,
-      package: verifiedPkg
-    };
+  if (!response.ok) {
+    throw new Error(`Ошибка синхронизации с GitHub Gist: HTTP ${response.status}`);
   }
+
+  const data = await response.json();
+  return {
+    gistId: data.id,
+    htmlUrl: data.html_url,
+    updatedAt: data.updated_at,
+    encrypted: Boolean(encryptionPassword),
+    checksum
+  };
+}
+
+export async function pullBackupFromGitHubGist(options) {
+  const {
+    githubToken,
+    gistId,
+    encryptionPassword = null,
+    fetchImpl = globalThis.fetch.bind(globalThis)
+  } = options;
+
+  if (!githubToken || !gistId) {
+    throw new Error('Для загрузки из GitHub Gist укажите токен и ID Gist.');
+  }
+
+  const response = await fetchImpl(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+    method: 'GET',
+    headers: {
+      Authorization: `Bearer ${githubToken}`,
+      Accept: 'application/vnd.github+json'
+    }
+  });
+
+  if (!response.ok) {
+    throw new Error(`Ошибка чтения GitHub Gist: HTTP ${response.status}`);
+  }
+
+  const data = await response.json();
+  const fileEntry = data.files?.['prism-backup.json'];
+  if (!fileEntry?.content) {
+    throw new Error('Файл prism-backup.json не найден внутри указанного Gist.');
+  }
+
+  const parsed = JSON.parse(fileEntry.content);
+  if (parsed.format === 'prism-encrypted-backup-v1') {
+    if (!encryptionPassword) {
+      throw new Error('Бэкап в GitHub Gist зашифрован. Укажите пароль для расшифровки.');
+    }
+    const decryptedJson = await decryptWithMasterPassword(parsed.envelope, encryptionPassword);
+    return JSON.parse(decryptedJson);
+  }
+
+  return parsed;
 }

@@ -1,114 +1,67 @@
 /**
- * @fileoverview Предохранители (Guardrails): детектор зацикливания, лимиты шагов/токенов и стоимость (ТЗ 8).
+ * @fileoverview Предохранители (Guardrails — ТЗ 8): детектор зацикливания Stagnation Guard,
+ * жёсткие лимиты шагов/токенов/стоимости и учёт расхода.
  * @module domain/guardrails
  */
 
-/**
- * Вычисляет коэффициент сходства Жаккара по словам для детекции семантических повторов (Stagnation Guard).
- * @param {string} textA
- * @param {string} textB
- * @returns {number} Значение от 0 до 1
- */
-export function computeTextSimilarity(textA, textB) {
-  const tokenize = (s) =>
-    new Set(
-      String(s || '')
-        .toLowerCase()
-        .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
-        .split(/\s+/)
-        .filter((w) => w.length > 2)
-    );
-
-  const setA = tokenize(textA);
-  const setB = tokenize(textB);
-  if (setA.size === 0 && setB.size === 0) return 1;
-  if (setA.size === 0 || setB.size === 0) return 0;
-
-  let intersection = 0;
-  for (const word of setA) {
-    if (setB.has(word)) intersection += 1;
-  }
-  const union = setA.size + setB.size - intersection;
-  return union === 0 ? 0 : intersection / union;
-}
-
-/**
- * Проверяет, не зациклились ли агенты на повторяющихся ответах N шагов подряд (ТЗ 8).
- * @param {Array<{ senderId: string, text: string }>} recentAgentOutputs
- * @param {{ windowSize?: number, threshold?: number }} [options]
- * @returns {{ stagnated: boolean, similarity: number, reason?: string }}
- */
-export function detectStagnationLoop(recentAgentOutputs, options = {}) {
-  const windowSize = options.windowSize ?? 3;
-  const threshold = options.threshold ?? 0.85;
-
-  if (!Array.isArray(recentAgentOutputs) || recentAgentOutputs.length < windowSize) {
-    return { stagnated: false, similarity: 0 };
+export function detectStagnation(recentAgentTexts, windowSize = 3, similarityThreshold = 0.92) {
+  if (!Array.isArray(recentAgentTexts) || recentAgentTexts.length < windowSize || windowSize < 2) {
+    return { stagnated: false };
   }
 
-  const tail = recentAgentOutputs.slice(-windowSize);
-  const latest = tail[tail.length - 1];
-  let maxSim = 0;
+  const slice = recentAgentTexts.slice(-windowSize);
+  const tokenized = slice.map((text) => {
+    const clean = String(text ?? '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]/gu, ' ');
+    return new Set(clean.split(/\s+/).filter(Boolean));
+  });
 
-  for (let i = 0; i < tail.length - 1; i += 1) {
-    const sim = computeTextSimilarity(tail[i].text, latest.text);
-    if (sim > maxSim) maxSim = sim;
-    if (sim < threshold) {
-      return { stagnated: false, similarity: sim };
+  if (tokenized.some((set) => set.size === 0)) {
+    return { stagnated: false };
+  }
+
+  const base = tokenized[0];
+  let totalSim = 0;
+  for (let i = 1; i < tokenized.length; i += 1) {
+    const current = tokenized[i];
+    let intersection = 0;
+    for (const token of base) {
+      if (current.has(token)) intersection += 1;
     }
+    const union = base.size + current.size - intersection;
+    const jaccard = union > 0 ? intersection / union : 0;
+    totalSim += jaccard;
   }
 
-  return {
-    stagnated: true,
-    similarity: Number(maxSim.toFixed(3)),
-    reason: `Обнаружено зацикливание (сходство ответов ${(maxSim * 100).toFixed(0)}% за ${windowSize} шага).`
-  };
+  const avgSimilarity = totalSim / (tokenized.length - 1);
+  if (avgSimilarity >= similarityThreshold) {
+    return {
+      stagnated: true,
+      reason: `Обнаружено зацикливание (сходство ответов ${Math.round(avgSimilarity * 100)}% за ${windowSize} шага).`
+    };
+  }
+
+  return { stagnated: false };
 }
 
-/**
- * Проверяет жёсткие лимиты шагов, токенов и бюджета сессии перед запуском очередного узла (ТЗ 8).
- * @param {{
- *   stepCount: number,
- *   maxAutoSteps: number,
- *   totalTokens: number,
- *   maxSessionTokens?: number,
- *   estimatedCostUsd: number,
- *   maxSessionCostUsd?: number
- * }} state
- * @returns {{ allowed: boolean, reason?: string }}
- */
-export function checkExecutionLimits(state) {
-  if (state.stepCount >= state.maxAutoSteps) {
-    return {
-      allowed: false,
-      reason: `Достигнут лимит шагов очереди (maxAutoSteps = ${state.maxAutoSteps}).`
-    };
+export function checkExecutionLimits({ stepCount, maxAutoSteps, totalTokens, maxSessionTokens, totalCostUsd, maxSessionCostUsd }) {
+  if (Number.isFinite(maxAutoSteps) && stepCount >= maxAutoSteps) {
+    return { exceeded: true, reason: `Достигнут лимит шагов очереди (maxAutoSteps = ${maxAutoSteps}).` };
   }
-  if (state.maxSessionTokens && state.totalTokens >= state.maxSessionTokens) {
-    return {
-      allowed: false,
-      reason: `Достигнут лимит токенов сессии (${state.maxSessionTokens}).`
-    };
+  if (Number.isFinite(maxSessionTokens) && maxSessionTokens > 0 && totalTokens >= maxSessionTokens) {
+    return { exceeded: true, reason: `Достигнут лимит токенов сессии (${totalTokens} / ${maxSessionTokens}).` };
   }
-  if (state.maxSessionCostUsd && state.estimatedCostUsd >= state.maxSessionCostUsd) {
-    return {
-      allowed: false,
-      reason: `Достигнут лимит стоимости сессии ($${state.maxSessionCostUsd}).`
-    };
+  if (Number.isFinite(maxSessionCostUsd) && maxSessionCostUsd > 0 && totalCostUsd >= maxSessionCostUsd) {
+    return { exceeded: true, reason: `Достигнут лимит бюджета сессии ($${totalCostUsd.toFixed(4)} / $${maxSessionCostUsd.toFixed(2)}).` };
   }
-  return { allowed: true };
+  return { exceeded: false };
 }
 
-/**
- * Расчёт стоимости запроса по тарифам модели ($ за 1M токенов).
- * @param {{ inputTokens: number, outputTokens: number }} usage
- * @param {{ inputPer1M?: number, outputPer1M?: number }} [pricing]
- * @returns {number}
- */
-export function calculateUsageCostUsd(usage, pricing = {}) {
-  const inRate = Number(pricing.inputPer1M) || 0;
-  const outRate = Number(pricing.outputPer1M) || 0;
-  const inCost = ((Number(usage.inputTokens) || 0) / 1_000_000) * inRate;
-  const outCost = ((Number(usage.outputTokens) || 0) / 1_000_000) * outRate;
+export function estimateSessionCostUsd(usage, pricing = {}) {
+  const inputPrice = Number(pricing.inputPer1M ?? 0.5);
+  const outputPrice = Number(pricing.outputPer1M ?? 1.5);
+  const inCost = ((usage.inputTokens || usage.promptTokens || 0) / 1_000_000) * inputPrice;
+  const outCost = ((usage.outputTokens || usage.completionTokens || 0) / 1_000_000) * outputPrice;
   return Number((inCost + outCost).toFixed(6));
 }

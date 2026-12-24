@@ -1,7 +1,8 @@
 .btn-transport,
 .btn-primary,
 .btn-secondary,
-.btn-icon {
+.btn-icon,
+.btn-danger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -19,9 +20,10 @@
   transition: background-color 0.12s ease, border-color 0.12s ease;
 }
 
-.btn-transport {
-  width: 30px;
-  padding: 0;
+.btn-icon.active {
+  background: var(--accent-soft);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
 }
 
 .btn-transport:hover:not(:disabled),
@@ -54,6 +56,51 @@ button:disabled {
   cursor: not-allowed;
 }
 
+/* Вкладки инспектора (Inspector Tabs) */
+.prism-inspector-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: var(--space-1) var(--space-2);
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.tab-btn {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tab-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.tab-btn.active {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--accent-primary);
+}
+
+.prism-inspector-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-3);
+}
+
+.panel-section {
+  margin-bottom: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
 /* Статусные индикаторы машины состояний (ТЗ 4) */
 .status-badge {
   display: inline-flex;
@@ -75,7 +122,8 @@ button:disabled {
 }
 
 [data-status="Running"] .status-dot,
-[data-status="Preparing Context"] .status-dot {
+[data-status="Preparing Context"] .status-dot,
+[data-status="Stepping"] .status-dot {
   background: var(--status-running);
 }
 
@@ -99,14 +147,6 @@ button:disabled {
 }
 
 /* Лента диалога и карточки сообщений (ТЗ 5, 12) */
-.feed-container {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-height: 0;
-  position: relative;
-}
-
 .feed-viewport {
   flex: 1 1 auto;
   overflow-y: auto;
@@ -125,14 +165,9 @@ button:disabled {
   border: 1px solid var(--border-subtle);
 }
 
-.message-card.is-user {
+.message-card[data-role="user"] {
   background: var(--bg-elevated);
   border-color: var(--border-strong);
-}
-
-.message-card.is-context-highlight {
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 1px var(--accent-primary);
 }
 
 .message-header {
@@ -142,11 +177,6 @@ button:disabled {
   gap: var(--space-2);
   font-size: var(--font-size-xs);
   color: var(--text-secondary);
-}
-
-.message-author {
-  font-weight: 700;
-  color: var(--text-primary);
 }
 
 .message-body {
@@ -168,89 +198,6 @@ button:disabled {
   border: 1px solid var(--border-subtle);
 }
 
-.new-messages-pill {
-  position: absolute;
-  bottom: var(--space-3);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 10;
-  box-shadow: var(--shadow-md);
-}
-
-/* Умный ввод (Smart Input — ТЗ 12) */
-.smart-input-box {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3);
-  background: var(--bg-surface);
-  border-top: 1px solid var(--border-subtle);
-  position: relative;
-}
-
-.smart-textarea {
-  width: 100%;
-  min-height: 64px;
-  max-height: 200px;
-  resize: vertical;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--font-size-md);
-}
-
-.autocomplete-popover {
-  position: absolute;
-  bottom: 100%;
-  left: var(--space-3);
-  right: var(--space-3);
-  max-height: 220px;
-  overflow-y: auto;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  z-index: 30;
-}
-
-.autocomplete-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-  cursor: pointer;
-  font-size: var(--font-size-sm);
-}
-
-.autocomplete-item.is-selected,
-.autocomplete-item:hover {
-  background: var(--accent-soft);
-}
-
-/* Панели, вкладки, Prompt Rack, Error Boundary и Модальные окна */
-.panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-2) var(--space-3);
-  background: var(--bg-surface);
-  border-bottom: 1px solid var(--border-subtle);
-  font-size: var(--font-size-xs);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-secondary);
-}
-
-.panel-body {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding: var(--space-3);
-}
-
 .rack-layer {
   padding: var(--space-2) var(--space-3);
   margin-bottom: var(--space-2);
@@ -259,12 +206,7 @@ button:disabled {
   border: 1px solid var(--border-subtle);
 }
 
-.rack-layer.is-disabled {
-  opacity: 0.5;
-}
-
-.modal-card,
-.palette-card {
+.modal-card {
   width: 100%;
   max-width: 640px;
   max-height: 82vh;
@@ -274,28 +216,6 @@ button:disabled {
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   box-shadow: var(--shadow-lg);
-}
-
-.template-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-  gap: var(--space-3);
-  margin-top: var(--space-4);
-}
-
-.template-card {
-  padding: var(--space-3);
-  border-radius: var(--radius-md);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  cursor: pointer;
-  text-align: left;
-  color: var(--text-primary);
-}
-
-.template-card:hover {
-  border-color: var(--accent-primary);
-  background: var(--bg-hover);
 }
 
 .error-boundary-box {
@@ -312,7 +232,7 @@ input[type="text"],
 input[type="password"],
 input[type="number"],
 select,
-textarea.code-input {
+textarea {
   width: 100%;
   padding: var(--space-2);
   border-radius: var(--radius-sm);

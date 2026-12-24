@@ -1,328 +1,356 @@
 /**
- * @fileoverview Главная точка входа PRISM v1.0 (ТЗ 3, 10, 12, 13, 14).
- * Инициализирует микроядро (EventBus, StateStore, CommandRegistry, ModuleRegistry),
- * слой хранения IndexedDB (4 домена + миграции), Web Crypto Vault, сетевой клиент,
- * оркестратор, фоновые Web Workers, плагины UI-панелей и оболочку Workbench.
+ * @fileoverview Главная точка инициализации PRISM v1.0 (Production Baseline — ТЗ 3.0).
+ * Связывает микроядро, хранилище IndexedDB, Web Crypto Vault, Web Workers, оркестратор и UI.
  * @module app
  */
 
-import { PrismNetworkClient } from './adapters/network-client.js';
-import { CommandRegistry } from './core/command-registry.js';
+import { CORE_API_VERSION, CORE_EVENTS, KERNEL_STATUS } from './core/types.js';
 import { TypedEventBus } from './core/event-bus.js';
-import { ModuleRegistry } from './core/module-registry.js';
 import { StateStore } from './core/state-store.js';
-import { CORE_STATUS, TRANSPORT_STATUS } from './core/types.js';
-import { createStudioSchema, createWorkspaceSchema } from './domain/schemas.js';
-import { CheckpointManager } from './engine/checkpoint-manager.js';
-import { ExecutionTraceRecorder } from './engine/execution-trace.js';
-import { PrismOrchestrator } from './engine/orchestrator.js';
-import { applyProjectTemplate } from './presets/project-templates.js';
-import { WebCryptoVault } from './security/crypto-vault.js';
-import { AssetPoolManager } from './storage/asset-pool.js';
-import { PrismIdbAdapter } from './storage/idb-adapter.js';
-import { runIdbMigrations } from './storage/migrations.js';
+import { CommandRegistry } from './core/command-registry.js';
+import { ModuleRegistry } from './core/module-registry.js';
+
+import { IdbAdapter } from './storage/idb-adapter.js';
+import { runSafeMigration } from './storage/migrations.js';
 import { StudioRepository, WorkspaceRepository } from './storage/repositories.js';
-import { TabSyncManager } from './storage/tab-sync.js';
-import { ToastNotifier } from './ui/components/toast-notifier.js';
-import { AssetBrowserPanel } from './ui/panels/asset-browser.js';
-import { ContextXrayPanel } from './ui/panels/context-xray.js';
-import { PatchbayCanvasPanel } from './ui/panels/patchbay-canvas.js';
-import { PromptRackPanel } from './ui/panels/prompt-rack.js';
-import { SelfCheckPanel } from './ui/panels/self-check.js';
-import { VaultPanel } from './ui/panels/vault-panel.js';
-import { WorkerIdePanel } from './ui/panels/worker-ide.js';
-import { WorkbenchShell } from './ui/workbench-shell.js';
+import { AssetPool } from './storage/asset-pool.js';
+import { TabSyncCoordinator } from './storage/tab-sync.js';
 
-/**
- * Создаёт изолированный клиент для выполнения Pre/Post-хуков в Web Worker (ТЗ 5, 11).
- */
-function createHooksWorkerRunner() {
-  if (typeof Worker === 'undefined') {
-    return async (_hookCode, payload) => payload;
-  }
+import { WebCryptoVault } from './security/crypto-vault.js';
+import { PrismNetworkClient } from './adapters/network-client.js';
+import { ConversationOrchestrator } from './engine/orchestrator.js';
+import { PROJECT_TEMPLATES, applyProjectTemplate } from './presets/project-templates.js';
 
-  let worker = null;
-  try {
-    worker = new Worker('./js/workers/hooks-sandbox.worker.js', { type: 'module' });
-  } catch {
-    return async (_hookCode, payload) => payload;
-  }
+import { mountTransportBar } from './ui/transport-bar.js';
+import { mountVirtualFeed } from './ui/virtual-feed.js';
+import { mountSmartInput } from './ui/smart-input.js';
+import { mountCommandPalette } from './ui/command-palette.js';
+import { mountWorkbenchShell } from './ui/workbench-shell.js';
 
-  return (hookCode, payload, timeoutMs = 2000) =>
-    new Promise((resolve, reject) => {
-      const requestId = `hook-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const timer = setTimeout(() => {
-        worker.removeEventListener('message', onMessage);
-        reject(new Error('Превышено время выполнения пользовательского хука в Web Worker'));
-      }, timeoutMs);
+import { mountPatchbayPanel } from './ui/panels/patchbay-canvas.js';
+import { mountPromptRackPanel } from './ui/panels/prompt-rack.js';
+import { mountContextXrayPanel } from './ui/panels/context-xray.js';
+import { mountWorkerIdePanel } from './ui/panels/worker-ide.js';
+import { mountVaultPanel } from './ui/panels/vault-panel.js';
+import { mountAssetBrowserPanel } from './ui/panels/asset-browser.js';
+import { mountSelfCheckPanel } from './ui/panels/self-check.js';
 
-      const onMessage = (event) => {
-        if (event.data?.requestId !== requestId) return;
-        clearTimeout(timer);
-        worker.removeEventListener('message', onMessage);
-        if (event.data.ok) {
-          resolve(event.data.result);
-        } else {
-          reject(new Error(event.data.error || 'Ошибка выполнения хука'));
+function createBackgroundServices() {
+  let schedulerWorker = null;
+  let hooksWorker = null;
+  const pendingTimers = new Map();
+  const pendingHooks = new Map();
+
+  if (typeof Worker !== 'undefined') {
+    try {
+      schedulerWorker = new Worker('./js/workers/queue-scheduler.worker.js');
+      schedulerWorker.onmessage = (e) => {
+        const { id } = e.data || {};
+        const resolver = pendingTimers.get(id);
+        if (resolver) {
+          pendingTimers.delete(id);
+          resolver();
         }
       };
+    } catch {
+      schedulerWorker = null;
+    }
 
-      worker.addEventListener('message', onMessage);
-      worker.postMessage({ requestId, hookCode, payload });
-    });
-}
-
-/**
- * Создаёт планировщик задержек в фоновом Web Worker против троттлинга вкладок (ТЗ 14, 16).
- */
-function createBackgroundDelayFn() {
-  if (typeof Worker === 'undefined') {
-    return (ms) => new Promise((r) => setTimeout(r, ms));
-  }
-
-  let worker = null;
-  try {
-    worker = new Worker('./js/workers/queue-scheduler.worker.js', { type: 'module' });
-  } catch {
-    return (ms) => new Promise((r) => setTimeout(r, ms));
-  }
-
-  return (delayMs, signal) =>
-    new Promise((resolve) => {
-      if (signal?.aborted) {
-        resolve();
-        return;
-      }
-      const timerId = `tmr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const cleanup = () => {
-        worker.removeEventListener('message', onMessage);
-        signal?.removeEventListener('abort', onAbort);
-      };
-      const onMessage = (event) => {
-        if (event.data?.type === 'fired' && event.data?.timerId === timerId) {
-          cleanup();
-          resolve();
+    try {
+      hooksWorker = new Worker('./js/workers/hooks-sandbox.worker.js');
+      hooksWorker.onmessage = (e) => {
+        const { id, ok, result, error } = e.data || {};
+        const entry = pendingHooks.get(id);
+        if (entry) {
+          pendingHooks.delete(id);
+          if (ok) entry.resolve(result);
+          else entry.reject(new Error(error || 'Ошибка выполнения хука'));
         }
       };
+    } catch {
+      hooksWorker = null;
+    }
+  }
+
+  const delayFn = (ms, signal) => {
+    if (!schedulerWorker) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+    return new Promise((resolve) => {
+      const id = `t-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       const onAbort = () => {
-        worker.postMessage({ type: 'cancel', timerId });
-        cleanup();
+        pendingTimers.delete(id);
+        schedulerWorker.postMessage({ type: 'cancel', id });
         resolve();
       };
-      worker.addEventListener('message', onMessage);
       signal?.addEventListener('abort', onAbort, { once: true });
-      worker.postMessage({ type: 'schedule', timerId, delayMs });
+      pendingTimers.set(id, () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      });
+      schedulerWorker.postMessage({ type: 'delay', id, delayMs: ms });
     });
+  };
+
+  const hooksRunner = (hookCode, payload) => {
+    if (!hooksWorker) {
+      return Promise.resolve(payload.text ?? payload.userInput ?? '');
+    }
+    return new Promise((resolve, reject) => {
+      const id = `h-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      pendingHooks.set(id, { resolve, reject });
+      hooksWorker.postMessage({ id, code: hookCode, payload });
+    });
+  };
+
+  return { delayFn, hooksRunner };
 }
 
 async function bootstrapPrism() {
-  const toast = new ToastNotifier();
-
-  // 1. Запрос постоянного хранилища (ТЗ 10, 16)
-  if (navigator.storage && typeof navigator.storage.persist === 'function') {
-    navigator.storage.persist().catch(() => {});
-  }
-
-  // 2. Инициализация IndexedDB (4 домена) и идемпотентных миграций со снимком отката
-  const db = new PrismIdbAdapter();
-  await db.open();
-  await runIdbMigrations(db, 1);
-
-  const studioRepo = new StudioRepository(db);
-  const workspaceRepo = new WorkspaceRepository(db);
-  const assetPool = new AssetPoolManager(db);
-  const vault = new WebCryptoVault(db);
-  await vault.init();
-
-  // 3. Инициализация микроядра (EventBus, StateStore, CommandRegistry, ModuleRegistry)
   const bus = new TypedEventBus();
-  const initialStudio = (await studioRepo.loadStudio()) || createStudioSchema();
-  const savedWorkspaces = await workspaceRepo.list();
-  const initialWorkspace = savedWorkspaces[0] || createWorkspaceSchema();
-
-  const store = new StateStore({
-    studio: initialStudio,
-    workspace: initialWorkspace,
+  const store = new StateStore(bus, {
+    studio: null,
+    workspace: null,
+    workspaces: [],
+    checkpoints: [],
     runtime: {
-      coreStatus: CORE_STATUS.IDLE,
-      transportStatus: TRANSPORT_STATUS.DIRECT,
-      breakpointsEnabled: false,
+      kernelStatus: KERNEL_STATUS.IDLE,
+      coreStatus: KERNEL_STATUS.IDLE,
+      transportStatus: 'Direct',
       stepCount: 0,
+      breakpointsEnabled: false,
       agentStatuses: {},
       sessionUsage: {
         promptTokens: 0,
         completionTokens: 0,
         totalTokens: 0,
-        estimatedCostUsd: 0
-      },
-      executionTrace: [],
-      checkpoints: []
+        estimatedTokens: 0,
+        actualTokens: 0,
+        costUsd: 0
+      }
     }
   });
-
-  // Если это первый запуск (нет сохранённых комнат), применяем пресет «Демо-песочница без ключа»
-  if (savedWorkspaces.length === 0) {
-    applyProjectTemplate(store, 'demo-sandbox');
-  }
 
   const commands = new CommandRegistry(bus);
-  const registry = new ModuleRegistry({ bus, store, commands });
 
-  // 4. Межвкладочная синхронизация метаданных через BroadcastChannel (без передачи секретов)
-  const tabSync = new TabSyncManager({
-    onRemoteChange: async (msg) => {
-      if (msg.domain === 'studio') {
-        const freshStudio = await studioRepo.loadStudio();
-        if (freshStudio) store.set('studio', freshStudio, { silent: false });
-      } else if (msg.domain === 'workspace' && msg.entityId === store.get('workspace.id')) {
-        const freshWs = await workspaceRepo.getById(msg.entityId);
-        if (freshWs) store.set('workspace', freshWs, { silent: false });
-      }
+  // Запрос постоянного хранения против очистки кэша браузером (ТЗ 10)
+  if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+    navigator.storage.persist().catch(() => {});
+  }
+
+  // 1. Хранилище и миграции (Этап P1)
+  const idb = new IdbAdapter();
+  await idb.open();
+  await runSafeMigration(idb);
+
+  const studioRepo = new StudioRepository(idb);
+  const workspaceRepo = new WorkspaceRepository(idb);
+  const assetPool = new AssetPool(idb);
+  const vault = new WebCryptoVault(idb);
+  await vault.init();
+
+  const tabSync = new TabSyncCoordinator({
+    onRemoteChange: async () => {
+      const freshRooms = await workspaceRepo.list();
+      store.set('workspaces', freshRooms);
     }
   });
 
-  // Автосохранение изменений в IndexedDB
-  let saveTimer = null;
-  const schedulePersist = (domain) => {
-    clearTimeout(saveTimer);
-    saveTimer = setTimeout(async () => {
-      if (domain === 'studio') {
-        await studioRepo.saveStudio(store.get('studio'));
-        tabSync.notifyChange('studio', 'default');
-      } else if (domain === 'workspace') {
-        const ws = store.get('workspace');
-        if (!ws.ephemeral) {
-          await workspaceRepo.save(ws);
-          tabSync.notifyChange('workspace', ws.id);
-        }
-      }
-    }, 250);
-  };
+  let studio = await studioRepo.loadStudio();
+  let workspaces = await workspaceRepo.list();
 
-  store.watch('studio', () => schedulePersist('studio'));
-  store.watch('workspace', () => schedulePersist('workspace'));
+  if (workspaces.length === 0) {
+    const initialRoom = applyProjectTemplate('demo-sandbox', studio);
+    await workspaceRepo.save(initialRoom);
+    studio = await studioRepo.saveStudio({ ...studio, activeRoomId: initialRoom.id });
+    workspaces = [initialRoom];
+  }
 
-  // 5. Сетевой клиент, трассировка, контрольные точки и оркестратор
+  const activeWorkspace =
+    workspaces.find((w) => w.id === studio.activeRoomId) || workspaces[0];
+
+  store.set('studio', studio);
+  store.set('workspaces', workspaces);
+  store.set('workspace', activeWorkspace);
+
+  // 2. Сетевой клиент и Оркестратор (Этап P2-P3)
   const networkClient = new PrismNetworkClient({
     vault,
     bus,
-    getEgressAllowlist: () => store.get('studio.egressAllowlist') || []
+    getEgressAllowlist: () => store.get('studio')?.egressAllowlist || []
   });
 
-  const traceRecorder = new ExecutionTraceRecorder(store);
-  const checkpointManager = new CheckpointManager({ store, bus });
-  const runHookInWorker = createHooksWorkerRunner();
-  const delayInWorker = createBackgroundDelayFn();
+  bus.on(CORE_EVENTS.TRANSPORT_STATUS_CHANGED, ({ status }) => {
+    const rt = store.get('runtime') || {};
+    store.set('runtime', { ...rt, transportStatus: status });
+  });
 
-  const orchestrator = new PrismOrchestrator({
-    store,
+  const { delayFn, hooksRunner } = createBackgroundServices();
+
+  const orchestrator = new ConversationOrchestrator({
     bus,
+    store,
     networkClient,
-    checkpointManager,
-    traceRecorder,
-    runHookInWorker,
-    delayFn: delayInWorker
+    workspaceRepo,
+    hooksRunner,
+    delayFn
   });
 
-  // Предупреждение при срабатывании детектора зацикливания или лимитов
-  bus.on('engine:halted', ({ reason }) => {
-    toast.show(`Очередь остановлена: ${reason}`, { type: 'warn', durationMs: 6000 });
-  });
-
-  // 6. Регистрация декларативных UI-панелей через ModuleRegistry (ADR-03)
-  registry.registerModule(PatchbayCanvasPanel);
-  registry.registerModule(PromptRackPanel);
-  registry.registerModule(ContextXrayPanel);
-  registry.registerModule(WorkerIdePanel);
-  registry.registerModule(VaultPanel);
-  registry.registerModule(AssetBrowserPanel);
-  registry.registerModule(SelfCheckPanel);
-
-  // 7. Монтирование главной оболочки Workbench DAW/IDE
-  const shell = new WorkbenchShell({
-    store,
+  const modules = new ModuleRegistry({
     bus,
+    store,
     commands,
-    registry,
     orchestrator,
-    checkpointManager,
+    studioRepo,
+    workspaceRepo,
     assetPool,
     vault,
-    networkClient
+    networkClient,
+    tabSync
   });
 
-  // 8. Регистрация системных команд (для Command Palette и горячих клавиш)
+  // 3. Регистрация всех 7 модульных панелей DAW/IDE (ADR-03)
+  const panelDefinitions = [
+    { id: 'panel-patchbay', name: 'Граф / Правила', icon: '🔀', mount: mountPatchbayPanel },
+    { id: 'panel-prompt-rack', name: 'Prompt Rack', icon: '🎛️', mount: mountPromptRackPanel },
+    { id: 'panel-context-xray', name: 'Рентген / Память', icon: '🔬', mount: mountContextXrayPanel },
+    { id: 'panel-assets', name: 'Файлы', icon: '📁', mount: mountAssetBrowserPanel },
+    { id: 'panel-worker-ide', name: 'Worker IDE', icon: '⚡', mount: mountWorkerIdePanel },
+    { id: 'panel-vault', name: 'Провайдеры / Сейф', icon: '🔐', mount: mountVaultPanel },
+    { id: 'panel-self-check', name: 'Трасса / Диагностика', icon: '🩺', mount: mountSelfCheckPanel }
+  ];
+
+  for (const def of panelDefinitions) {
+    modules.registerModule({
+      id: def.id,
+      name: def.name,
+      kind: 'panel',
+      icon: def.icon,
+      coreApiVersion: CORE_API_VERSION,
+      mount: def.mount
+    });
+  }
+
+  // 4. Регистрация команд с поддержкой Undo / Redo (ТЗ 3, 13)
   commands.register({
-    id: 'app.toggleMode',
-    title: 'Переключить режим Simple / Pro Mode',
-    category: 'Вид',
-    shortcut: 'F10',
-    execute: () => {
-      const next = store.get('studio.mode') === 'simple' ? 'pro' : 'simple';
-      store.set('studio.mode', next);
+    id: 'studio.toggleMode',
+    title: 'Переключить режим Simple / Pro (F10)',
+    execute: async () => {
+      const prevMode = store.get('studio')?.mode || 'simple';
+      const nextMode = prevMode === 'pro' ? 'simple' : 'pro';
+      const saved = await studioRepo.saveStudio({ mode: nextMode });
+      store.set('studio', saved);
+      return prevMode;
+    },
+    undo: async (prevMode) => {
+      if (!prevMode) return;
+      const saved = await studioRepo.saveStudio({ mode: prevMode });
+      store.set('studio', saved);
     }
+  });
+
+  commands.register({
+    id: 'queue.play',
+    title: 'Очередь: Продолжить (Play)',
+    execute: () => orchestrator.play()
+  });
+
+  commands.register({
+    id: 'queue.pause',
+    title: 'Очередь: Пауза (Pause)',
+    execute: () => orchestrator.pause()
+  });
+
+  commands.register({
+    id: 'queue.step',
+    title: 'Очередь: Один шаг (Step)',
+    execute: () => orchestrator.step()
+  });
+
+  commands.register({
+    id: 'queue.stop',
+    title: 'Очередь: Мгновенная остановка (Stop)',
+    execute: () => orchestrator.stop()
+  });
+
+  // 5. Монтирование интерфейса DAW/IDE
+  const rootEl = document.getElementById('prism-app') || document.body;
+  const shell = mountWorkbenchShell({
+    root: rootEl,
+    store,
+    commands,
+    modules,
+    studioRepo,
+    workspaceRepo,
+    templates: PROJECT_TEMPLATES,
+    applyTemplate: applyProjectTemplate
+  });
+
+  mountTransportBar({
+    container: document.getElementById('prism-transport'),
+    store,
+    orchestrator,
+    commands
+  });
+
+  mountVirtualFeed({
+    container: document.getElementById('prism-feed'),
+    store,
+    orchestrator
+  });
+
+  mountSmartInput({
+    container: document.getElementById('prism-input'),
+    store,
+    orchestrator,
+    assetPool
+  });
+
+  const palette = mountCommandPalette({
+    container: document.getElementById('prism-modal-backdrop'),
+    commands
   });
 
   commands.register({
     id: 'ui.openCommandPalette',
-    title: 'Открыть командную палитру',
-    category: 'Навигация',
-    shortcut: 'Ctrl+K',
-    execute: () => shell.openCommandPalette()
+    title: 'Открыть командную палитру (Ctrl+K)',
+    execute: () => palette.open()
   });
 
-  commands.register({
-    id: 'ui.openTemplatesModal',
-    title: 'Выбрать шаблон старта (Demo / Цепочка / Пустой холст)',
-    category: 'Проект',
-    execute: () => shell.openTemplatesModal()
-  });
-
-  commands.register({
-    id: 'ui.openStudioSettings',
-    title: 'Настройки Студии (Тема и Плотность)',
-    category: 'Настройки',
-    execute: () => shell.openStudioSettingsModal()
-  });
-
-  commands.register({
-    id: 'engine.createCheckpoint',
-    title: 'Создать контрольную точку (Checkpoint)',
-    category: 'Время',
-    execute: () => {
-      checkpointManager.createCheckpoint('Ручная точка');
-      toast.show('Контрольная точка сохранена.');
+  // Глобальные горячие клавиши (F10, Ctrl+K, Ctrl+Z, Ctrl+Y)
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'F10') {
+      e.preventDefault();
+      commands.execute('studio.toggleMode');
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      palette.open();
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if (!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        commands.undo();
+      }
+    } else if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) {
+      if (!['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        commands.redo();
+      }
     }
   });
 
-  commands.register({
-    id: 'engine.stop',
-    title: 'Остановить активную очередь',
-    category: 'Транспорт',
-    execute: () => orchestrator.stop('Остановлено из Command Palette')
-  });
-
-  shell.mount();
-
-  // Экспортируем отладочный интерфейс только для диагностики и автотестов
-  window.__PRISM__ = {
+  // Экспонируем диагностический объект для самопроверки и E2E-тестов
+  globalThis.__PRISM__ = {
     version: '1.0.0',
     bus,
     store,
     commands,
-    registry,
+    modules,
     orchestrator,
-    checkpointManager,
     vault,
-    assetPool,
-    networkClient
+    shell
   };
 }
 
-if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bootstrapPrism, { once: true });
-  } else {
-    bootstrapPrism();
-  }
-}
+bootstrapPrism().catch((err) => {
+  console.error('[PRISM Fatal Bootstrap Error]:', err);
+});

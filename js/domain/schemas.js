@@ -1,152 +1,159 @@
 /**
- * @fileoverview Схемы валидации и контракты чистого слоя Domain без зависимости от DOM (ТЗ 6, 13).
+ * @fileoverview Схемы данных PRISM v1.0 (ТЗ 3, 5, 6, 8, 10) и валидаторы выходных контрактов.
+ * Чистый слой Domain — не зависит от DOM.
  * @module domain/schemas
  */
 
 import { BUS_TYPE } from '../core/types.js';
 
-/**
- * Создаёт нормализованную сущность комнаты (Workspace / Room).
- * @param {Partial<Object>} raw
- */
-export function createWorkspaceSchema(raw = {}) {
+export function createStudioSchema(overrides = {}) {
   return {
-    id: String(raw.id || `room-${Date.now()}`),
-    name: String(raw.name || 'Новая комната'),
-    ephemeral: Boolean(raw.ephemeral),
-    errorPolicy: raw.errorPolicy === 'continue' ? 'continue' : 'halt',
-    maxAutoSteps: Math.max(1, Math.min(100, Number(raw.maxAutoSteps) || 12)),
-    breakpoints: Boolean(raw.breakpoints),
-    variables: typeof raw.variables === 'object' && raw.variables !== null ? { ...raw.variables } : {},
-    agents: Array.isArray(raw.agents) ? raw.agents.map(createAgentSchema) : [],
-    routingRules: Array.isArray(raw.routingRules) ? raw.routingRules.map(createRoutingRuleSchema) : [],
-    messages: Array.isArray(raw.messages) ? raw.messages : [],
-    assets: Array.isArray(raw.assets) ? raw.assets : [],
-    checkpoints: Array.isArray(raw.checkpoints) ? raw.checkpoints : [],
-    memoryBank: typeof raw.memoryBank === 'object' && raw.memoryBank !== null ? { ...raw.memoryBank } : {},
-    ttlPins: Array.isArray(raw.ttlPins) ? raw.ttlPins : []
+    schemaVersion: 1,
+    mode: overrides.mode === 'pro' ? 'pro' : 'simple',
+    theme: overrides.theme || 'dark-studio',
+    density: overrides.density || 'comfortable',
+    activeRoomId: overrides.activeRoomId || 'default-room',
+    providers: Array.isArray(overrides.providers) ? overrides.providers : [],
+    egressAllowlist: Array.isArray(overrides.egressAllowlist) ? overrides.egressAllowlist : [],
+    workerPresets: Array.isArray(overrides.workerPresets) ? overrides.workerPresets : [],
+    lastBackupAt: overrides.lastBackupAt ?? null,
+    backupReminderHours: Number(overrides.backupReminderHours ?? 24)
   };
 }
 
-/**
- * Создаёт нормализованную конфигурацию ИИ-агента (Simple + Pro Prompt Rack).
- * @param {Partial<Object>} raw
- */
-export function createAgentSchema(raw = {}) {
+export function createAgentSchema(overrides = {}) {
+  const id = String(overrides.id || `agent-${Date.now().toString(36)}`).trim();
   return {
-    id: String(raw.id || `agent-${Math.random().toString(36).slice(2, 8)}`),
-    name: String(raw.name || 'Ассистент'),
-    role: String(raw.role || 'assistant'),
-    providerId: String(raw.providerId || 'mock-provider'),
-    modelId: String(raw.modelId || 'mock-gpt-4o'),
-    fallbackProviderId: raw.fallbackProviderId ? String(raw.fallbackProviderId) : null,
-    fallbackModelId: raw.fallbackModelId ? String(raw.fallbackModelId) : null,
-    simplePrompt: String(raw.simplePrompt || 'Ты полезный ИИ-ассистент.'),
-    promptRack: Array.isArray(raw.promptRack)
-      ? raw.promptRack.map((layer, idx) => ({
-          id: String(layer.id || `layer-${idx}`),
-          type: String(layer.type || 'persona'),
-          title: String(layer.title || 'Слой инструкции'),
-          content: String(layer.content || ''),
-          enabled: layer.enabled !== false
-        }))
+    id,
+    name: String(overrides.name || 'Ассистент').trim(),
+    roleDescription: String(overrides.roleDescription || '').trim(),
+    providerId: overrides.providerId || 'mock-provider',
+    modelId: overrides.modelId || 'mock-gpt-4o',
+    fallbackProviderId: overrides.fallbackProviderId || null,
+    fallbackModelId: overrides.fallbackModelId || null,
+    systemPrompt: String(overrides.systemPrompt || 'Ты полезный ИИ-ассистент.').trim(),
+    promptLayers: Array.isArray(overrides.promptLayers)
+      ? overrides.promptLayers
       : [
-          {
-            id: 'layer-persona',
-            type: 'persona',
-            title: 'Персона',
-            content: String(raw.simplePrompt || 'Ты полезный ИИ-ассистент.'),
-            enabled: true
-          }
+          { id: 'layer-persona', title: 'Персона', content: overrides.systemPrompt || 'Ты полезный ИИ-ассистент.', enabled: true },
+          { id: 'layer-rules', title: 'Правила среды', content: '', enabled: true },
+          { id: 'layer-format', title: 'Выходной формат', content: '', enabled: true }
         ],
-    promptRevisions: Array.isArray(raw.promptRevisions) ? raw.promptRevisions.slice(-10) : [],
-    historyFilter: {
-      mode: ['all', 'user_and_selected', 'last_step'].includes(raw.historyFilter?.mode)
-        ? raw.historyFilter.mode
-        : 'all',
-      allowedSenderIds: Array.isArray(raw.historyFilter?.allowedSenderIds)
-        ? [...raw.historyFilter.allowedSenderIds]
+    promptRevisions: Array.isArray(overrides.promptRevisions) ? overrides.promptRevisions : [],
+    params: {
+      temperature: Number(overrides.params?.temperature ?? 0.7),
+      maxTokens: Number(overrides.params?.maxTokens ?? 2048),
+      reasoning: overrides.params?.reasoning ?? 'none'
+    },
+    historyVisibility: {
+      mode: overrides.historyVisibility?.mode || 'all',
+      allowedSenderIds: Array.isArray(overrides.historyVisibility?.allowedSenderIds)
+        ? overrides.historyVisibility.allowedSenderIds
         : []
     },
     outputContract: {
-      format: ['text', 'json', 'code', 'verdict'].includes(raw.outputContract?.format)
-        ? raw.outputContract.format
-        : 'text',
-      autoRepair: Boolean(raw.outputContract?.autoRepair),
-      verdictPattern: raw.outputContract?.verdictPattern ? String(raw.outputContract.verdictPattern) : ''
+      type: overrides.outputContract?.type || 'text',
+      jsonSchema: overrides.outputContract?.jsonSchema || null,
+      verdictTokens: Array.isArray(overrides.outputContract?.verdictTokens)
+        ? overrides.outputContract.verdictTokens
+        : ['PASS', 'FAIL'],
+      autoRepair: Boolean(overrides.outputContract?.autoRepair ?? true)
     },
-    params: {
-      temperature: Number.isFinite(raw.params?.temperature) ? Number(raw.params.temperature) : 0.7,
-      maxTokens: Number.isFinite(raw.params?.maxTokens) ? Number(raw.params.maxTokens) : 2048,
-      reasoning: raw.params?.reasoning || 'none'
-    }
+    preHookCode: String(overrides.preHookCode || ''),
+    postHookCode: String(overrides.postHookCode || '')
   };
 }
 
-/**
- * Создаёт правило универсальной матрицы маршрутизации (ТЗ 6).
- * @param {Partial<Object>} raw
- */
-export function createRoutingRuleSchema(raw = {}) {
+export function createRoutingRuleSchema(overrides = {}) {
   return {
-    id: String(raw.id || `rule-${Math.random().toString(36).slice(2, 8)}`),
-    name: String(raw.name || 'Правило маршрутизации'),
-    enabled: raw.enabled !== false,
-    priority: Number.isFinite(raw.priority) ? Number(raw.priority) : 100,
-    conditionType: [
-      'mention',
-      'all',
-      'keyword_regex',
-      'json_field',
-      'step_number',
-      'barrier',
-      'manual'
-    ].includes(raw.conditionType)
-      ? raw.conditionType
-      : 'mention',
-    conditionValue: raw.conditionValue ?? '',
-    sourceAgentIds: Array.isArray(raw.sourceAgentIds) ? [...raw.sourceAgentIds] : [],
-    targetAgentIds: Array.isArray(raw.targetAgentIds) ? [...raw.targetAgentIds] : [],
-    targetBus: Object.values(BUS_TYPE).includes(raw.targetBus) ? raw.targetBus : BUS_TYPE.PUBLIC,
-    barrierWaitForIds: Array.isArray(raw.barrierWaitForIds) ? [...raw.barrierWaitForIds] : []
+    id: String(overrides.id || `rule-${Date.now().toString(36)}`),
+    name: String(overrides.name || 'Правило маршрутизации'),
+    enabled: Boolean(overrides.enabled ?? true),
+    priority: Number(overrides.priority ?? 100),
+    conditionType: overrides.conditionType || 'mention',
+    conditionValue: overrides.conditionValue ?? '',
+    targetAgentIds: Array.isArray(overrides.targetAgentIds) ? overrides.targetAgentIds : [],
+    targetBus: overrides.targetBus || BUS_TYPE.PUBLIC
   };
 }
 
-/**
- * Проверяет ответ агента на соответствие выходному контракту (ТЗ 6).
- * @param {string} content
- * @param {{ format: string, verdictPattern?: string }} contract
- * @returns {{ valid: boolean, reason?: string }}
- */
-export function validateAgentOutputContract(content, contract = { format: 'text' }) {
-  const text = String(content || '').trim();
-  if (!text) {
-    return { valid: false, reason: 'Пустой ответ модели.' };
+export function createWorkspaceSchema(overrides = {}) {
+  return {
+    id: String(overrides.id || `room-${Date.now().toString(36)}`),
+    name: String(overrides.name || 'Новая комната'),
+    topic: String(overrides.topic || 'Общая рабочая сессия'),
+    ephemeral: Boolean(overrides.ephemeral ?? false),
+    archived: Boolean(overrides.archived ?? false),
+    agents: Array.isArray(overrides.agents) ? overrides.agents.map(createAgentSchema) : [],
+    routingRules: Array.isArray(overrides.routingRules)
+      ? overrides.routingRules.map(createRoutingRuleSchema)
+      : [],
+    messages: Array.isArray(overrides.messages) ? overrides.messages : [],
+    assets: Array.isArray(overrides.assets) ? overrides.assets : [],
+    memoryBank:
+      overrides.memoryBank && typeof overrides.memoryBank === 'object' ? { ...overrides.memoryBank } : {},
+    ttlPins: Array.isArray(overrides.ttlPins) ? overrides.ttlPins : [],
+    variables:
+      overrides.variables && typeof overrides.variables === 'object' ? { ...overrides.variables } : {},
+    limits: {
+      maxAutoSteps: Number(overrides.limits?.maxAutoSteps ?? 8),
+      maxSessionTokens: Number(overrides.limits?.maxSessionTokens ?? 100000),
+      maxSessionCostUsd: Number(overrides.limits?.maxSessionCostUsd ?? 5.0),
+      stagnationWindow: Number(overrides.limits?.stagnationWindow ?? 3),
+      contextBudgetTokens: Number(overrides.limits?.contextBudgetTokens ?? 8192),
+      errorPolicy: overrides.limits?.errorPolicy === 'continue' ? 'continue' : 'halt'
+    },
+    createdAt: Number(overrides.createdAt || Date.now()),
+    updatedAt: Number(overrides.updatedAt || Date.now())
+  };
+}
+
+export function validateAgentOutputContract(text, contract) {
+  if (!contract || !contract.type || contract.type === 'text') {
+    return { valid: true };
   }
 
-  if (contract.format === 'json') {
-    const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+  const trimmed = String(text ?? '').trim();
+
+  if (contract.type === 'json') {
     try {
-      JSON.parse(cleaned);
+      const cleaned = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '');
+      const parsed = JSON.parse(cleaned);
+      if (contract.jsonSchema && Array.isArray(contract.jsonSchema.required)) {
+        for (const reqKey of contract.jsonSchema.required) {
+          if (parsed === null || typeof parsed !== 'object' || !(reqKey in parsed)) {
+            return { valid: false, reason: `Отсутствует обязательное JSON-поле "${reqKey}".` };
+          }
+        }
+      }
       return { valid: true };
     } catch (err) {
       return { valid: false, reason: `Некорректный JSON: ${err.message}` };
     }
   }
 
-  if (contract.format === 'code') {
-    if (!/```[\s\S]+?```/.test(text)) {
-      return { valid: false, reason: 'Ответ не содержит оформленного блока кода (```).' };
+  if (contract.type === 'code') {
+    if (!/```[\s\S]+```/.test(trimmed)) {
+      return { valid: false, reason: 'Ожидался блок кода в тройных обратных кавычках (```).' };
     }
     return { valid: true };
   }
 
-  if (contract.format === 'verdict' && contract.verdictPattern) {
-    const regex = new RegExp(contract.verdictPattern, 'i');
-    if (!regex.test(text)) {
-      return { valid: false, reason: `Не найден обязательный маркер вердикта (${contract.verdictPattern}).` };
+  if (contract.type === 'verdict') {
+    const tokens = Array.isArray(contract.verdictTokens) ? contract.verdictTokens : ['PASS', 'FAIL'];
+    const found = tokens.some((tok) => new RegExp(`\\b${escapeRegExp(tok)}\\b`, 'i').test(trimmed));
+    if (!found) {
+      return {
+        valid: false,
+        reason: `В ответе не найден ни один ожидаемый маркер вердикта (${tokens.join(', ')}).`
+      };
     }
+    return { valid: true };
   }
 
   return { valid: true };
+}
+
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

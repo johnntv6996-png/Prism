@@ -1,65 +1,66 @@
 /**
- * @fileoverview DLP-сканер утечек секретов перед экспортом или публикацией в GitHub Gist (ТЗ 11, 15).
+ * @fileoverview DLP-сканер утечек API-ключей и токенов перед экспортом или публикацией (ТЗ 11, 15).
  * @module security/dlp-scanner
  */
 
 const SECRET_PATTERNS = [
-  { name: 'OpenAI / Generic sk- Key', regex: /sk-[a-zA-Z0-9_-]{16,}/g },
-  { name: 'Google AIza Key', regex: /AIza[0-9A-Za-z_-]{25,}/g },
-  { name: 'GitHub Personal Token (ghp_/github_pat_)', regex: /(?:ghp_[a-zA-Z0-9]{20,}|github_pat_[a-zA-Z0-9_]{20,})/g },
-  { name: 'Anthropic API Key', regex: /sk-ant-[a-zA-Z0-9_-]{16,}/g },
-  { name: 'Bearer Authorization Header', regex: /Bearer\s+[a-zA-Z0-9._-]{16,}/gi },
-  { name: 'Private Key Block', regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g }
+  { name: 'OpenAI / Secret Key (sk-...)', regex: /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}\b/g },
+  { name: 'Google API Key (AIza...)', regex: /\bAIza[0-9A-Za-z_-]{20,}\b/g },
+  { name: 'GitHub Token (ghp_/gho_/github_pat_)', regex: /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b/g },
+  { name: 'Anthropic API Key (sk-ant-...)', regex: /\bsk-ant-[A-Za-z0-9_-]{16,}\b/g },
+  { name: 'Bearer Token', regex: /\bBearer\s+[A-Za-z0-9._-]{16,}\b/gi },
+  { name: 'PEM Private Key', regex: /-----BEGIN [A-Z ]*PRIVATE KEY-----/g }
 ];
 
-/**
- * Сканирует произвольный объект или строку на наличие утечек API-ключей и токенов.
- * @param {any} payload
- * @returns {{ clean: boolean, findings: Array<{ type: string, preview: string }> }}
- */
-export function scanForSecretLeaks(payload) {
-  const serialized = typeof payload === 'string' ? payload : JSON.stringify(payload || {});
+export function scanForSecretLeaks(input) {
+  const serialized = typeof input === 'string' ? input : JSON.stringify(input ?? '');
   const findings = [];
 
   for (const rule of SECRET_PATTERNS) {
-    const matches = serialized.match(rule.regex) || [];
-    for (const match of matches) {
-      const preview = match.length > 10 ? `${match.slice(0, 5)}••••${match.slice(-4)}` : '••••';
-      findings.push({ type: rule.name, preview });
+    rule.regex.lastIndex = 0;
+    let match;
+    while ((match = rule.regex.exec(serialized)) !== null) {
+      const raw = match[0];
+      const preview = raw.length > 10 ? `${raw.slice(0, 6)}••••${raw.slice(-4)}` : '••••';
+      findings.push({
+        type: rule.name,
+        preview,
+        index: match.index
+      });
     }
   }
 
   return {
-    clean: findings.length === 0,
+    hasLeaks: findings.length > 0,
     findings
   };
 }
 
-/**
- * Принудительно очищает объект экспорта от полей секретов и маскирует найденные токены.
- * @param {any} data
- * @returns {any}
- */
-export function redactSecretsDeep(data) {
-  if (typeof data === 'string') {
-    let out = data;
-    for (const rule of SECRET_PATTERNS) {
-      out = out.replace(rule.regex, '[REDACTED_SECRET]');
-    }
-    return out;
+export function redactSecretsInText(text) {
+  let result = String(text ?? '');
+  for (const rule of SECRET_PATTERNS) {
+    rule.regex.lastIndex = 0;
+    result = result.replace(rule.regex, '[REDACTED_SECRET]');
   }
-  if (Array.isArray(data)) {
-    return data.map(redactSecretsDeep);
+  return result;
+}
+
+export function deepStripSecrets(value) {
+  if (typeof value === 'string') {
+    return redactSecretsInText(value);
   }
-  if (data && typeof data === 'object') {
-    const copy = {};
-    for (const [k, v] of Object.entries(data)) {
-      if (/^(apiKey|apiKeys|token|githubToken|masterPassword|vault_secrets)$/i.test(k)) {
+  if (Array.isArray(value)) {
+    return value.map((item) => deepStripSecrets(item));
+  }
+  if (value && typeof value === 'object') {
+    const clean = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (/^(apiKey|apiKeys|token|secret|password|masterPassword|vault_secrets)$/i.test(k)) {
         continue;
       }
-      copy[k] = redactSecretsDeep(v);
+      clean[k] = deepStripSecrets(v);
     }
-    return copy;
+    return clean;
   }
-  return data;
+  return value;
 }

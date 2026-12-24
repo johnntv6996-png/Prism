@@ -1,102 +1,80 @@
 /**
- * @fileoverview Встроенная панель самодиагностики среды (In-App Self-Check — ТЗ 15)
- * и журнал Execution Trace / Raw HTTP Inspector.
+ * @fileoverview Встроенная самодиагностика среды (In-App Self-Check) и таймлайн Waterfall (ТЗ 5, 15).
  * @module ui/panels/self-check
  */
 
-import { escapeHtml } from '../../security/sanitizer.js';
+import { MODULE_STATUS } from '../../core/types.js';
 
-export const SelfCheckPanel = {
-  id: 'panel.selfCheck',
-  name: 'Диагностика и Trace',
-  kind: 'panel',
-  mode: 'pro',
-  icon: 'DG',
-  coreApiVersion: '1.0',
+export function mountSelfCheckPanel({ container, modules, orchestrator, signal }) {
+  if (!container) return () => {};
 
-  mount(container, ctx, signal) {
-    const { store, registry } = ctx;
+  const render = () => {
+    const allModules = modules.listModules();
+    const brokenModules = allModules.filter((m) => m.status === MODULE_STATUS.ERROR);
+    const spans = orchestrator.trace.listSpans();
 
-    const runDiagnostics = () => {
-      const checks = [
-        {
-          name: 'HTTPS / Secure Context (Web Crypto)',
-          ok: typeof globalThis.crypto?.subtle !== 'undefined'
-        },
-        {
-          name: 'IndexedDB хранилище доступно',
-          ok: typeof indexedDB !== 'undefined'
-        },
-        {
-          name: 'Web Workers поддерживаются',
-          ok: typeof Worker !== 'undefined'
-        },
-        {
-          name: 'BroadcastChannel (межвкладочная синхронизация)',
-          ok: typeof BroadcastChannel !== 'undefined'
-        },
-        {
-          name: 'Зарегистрированные модули без ошибок',
-          ok: registry ? registry.getModules().every((m) => m.status !== 'error') : true
-        }
-      ];
-      return checks;
-    };
+    const checks = [
+      { name: 'Web Crypto API (AES-GCM 256)', ok: Boolean(globalThis.crypto?.subtle) },
+      { name: 'IndexedDB хранилище', ok: typeof indexedDB !== 'undefined' },
+      { name: 'Web Workers (фоновые потоки)', ok: typeof Worker !== 'undefined' },
+      {
+        name: `Реестр плагинов (${allModules.length} модулей, сбоев: ${brokenModules.length})`,
+        ok: brokenModules.length === 0
+      }
+    ];
 
-    const render = () => {
-      const checks = runDiagnostics();
-      const trace = store.get('runtime.executionTrace') || [];
+    const maxDuration = Math.max(1, ...spans.map((s) => Number(s.durationMs || 1)));
 
-      container.innerHTML = `
-        <div class="panel-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong>Самодиагностика среды PRISM</strong>
-            <button type="button" class="btn-secondary" id="sc-rerun-btn">Проверить</button>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:4px;">
-            ${checks
-              .map(
-                (c) => `
-              <div style="display:flex;justify-content:space-between;font-size:12px;padding:4px 8px;background:var(--bg-surface-2);border-radius:var(--radius-sm);">
-                <span>${escapeHtml(c.name)}</span>
-                <strong style="color:${c.ok ? 'var(--status-done)' : 'var(--status-error)'};">${c.ok ? 'PASS' : 'WARN'}</strong>
-              </div>
-            `
-              )
-              .join('')}
-          </div>
+    container.innerHTML = `
+      <div class="panel-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h4 style="margin:0;">In-App Self-Check</h4>
+          <button type="button" class="btn-secondary" id="sc-refresh" style="height:24px;padding:0 8px;">Обновить</button>
         </div>
+        ${checks
+          .map(
+            (c) => `
+          <div class="rack-layer" style="display:flex;justify-content:space-between;font-size:12px;">
+            <span>${c.name}</span>
+            <strong style="color:${c.ok ? 'var(--status-done)' : 'var(--status-error)'};">${c.ok ? 'PASS' : 'FAIL'}</strong>
+          </div>
+        `
+          )
+          .join('')}
+      </div>
 
-        <div class="panel-section">
-          <strong>Журнал шагов очереди (Execution Trace)</strong>
-          <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
-            ${
-              trace.length > 0
-                ? trace
-                    .slice(-15)
-                    .reverse()
-                    .map(
-                      (s) => `
-                  <div class="rack-layer" style="font-size:11px;">
-                    <div style="display:flex;justify-content:space-between;">
-                      <strong>${escapeHtml(s.agentName)}</strong>
-                      <span style="font-family:var(--font-mono);">${s.durationMs} мс · ${s.inputTokens + s.outputTokens} tok</span>
+      <div class="panel-section">
+        <h4 style="margin:0 0 8px;">Execution Trace (Waterfall — ${spans.length} шагов)</h4>
+        ${
+          spans.length === 0
+            ? '<div style="font-size:12px;color:var(--text-muted);">Очередь ещё не запускалась.</div>'
+            : spans
+                .slice(-20)
+                .map((s) => {
+                  const pct = Math.min(100, Math.max(8, Math.round(((s.durationMs || 1) / maxDuration) * 100)));
+                  return `
+                    <div class="rack-layer" style="font-size:12px;">
+                      <div style="display:flex;justify-content:space-between;">
+                        <strong>${s.agentName}</strong>
+                        <span>${s.durationMs ?? 0} мс · ${s.inputTokens + s.outputTokens} tok</span>
+                      </div>
+                      <div style="color:var(--text-secondary);font-size:11px;margin:2px 0;">${s.reason || s.ruleId}</div>
+                      <div style="height:6px;background:var(--bg-canvas);border-radius:3px;overflow:hidden;">
+                        <div style="width:${pct}%;height:100%;background:var(--accent-primary);"></div>
+                      </div>
                     </div>
-                    <div style="color:var(--text-secondary);">Причина: ${escapeHtml(s.reason)}</div>
-                  </div>
-                `
-                    )
-                    .join('')
-                : '<div style="font-size:12px;color:var(--text-muted);">Выполните запрос, чтобы увидеть трассировку шагов.</div>'
-            }
-          </div>
-        </div>
-      `;
+                  `;
+                })
+                .join('')
+        }
+      </div>
+    `;
 
-      container.querySelector('#sc-rerun-btn')?.addEventListener('click', render);
-    };
+    container.querySelector('#sc-refresh')?.addEventListener('click', render);
+  };
 
-    store.watch('runtime.executionTrace', render, { signal });
-    render();
-  }
-};
+  render();
+  const cleanup = () => {};
+  signal?.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
