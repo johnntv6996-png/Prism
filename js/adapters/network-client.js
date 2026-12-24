@@ -3,40 +3,40 @@
  * @module adapters/network-client
  */
 
-import { getProtocolDriver } from './protocol-drivers.js';
-import { runMockStream } from './mock-simulator.js';
 import { estimateTokenCount } from '../domain/prompt-compiler.js';
+import { runMockStream } from './mock-simulator.js';
+import { getProtocolDriver } from './protocol-drivers.js';
 
-export class NetworkClient {
-  /**
-   * @param {{
-   *   fetchImpl?: typeof fetch,
-   *   allowedDomains?: string[],
-   *   onInspectorEvent?: (entry: Object) => void,
-   *   onTransportStatus?: (status: string) => void
-   * }} [options]
-   */
+export class PrismNetworkClient {
   constructor(options = {}) {
     this._fetch = options.fetchImpl || globalThis.fetch.bind(globalThis);
-    this._allowedDomains = Array.isArray(options.allowedDomains) ? options.allowedDomains : [];
+    this._vault = options.vault || null;
+    this._bus = options.bus || null;
+    this._getEgressAllowlist = options.getEgressAllowlist || (() => options.allowedDomains || []);
     this._onInspectorEvent = options.onInspectorEvent || null;
     this._onTransportStatus = options.onTransportStatus || null;
-    /** @type {Map<string, number>} */
     this._roundRobinCounters = new Map();
   }
 
-  /**
-   * Выбирает API-ключ из пула по стратегии (primary | round-robin | failover) (ТЗ 7).
-   * @param {Object} provider
-   * @param {number} [attempt]
-   * @returns {string}
-   */
   selectApiKey(provider, attempt = 0) {
-    const keys = Array.isArray(provider.apiKeys)
-      ? provider.apiKeys.filter(Boolean)
-      : provider.apiKey
-      ? [provider.apiKey]
-      : [];
+    const keys = [];
+    if (Array.isArray(provider.apiKeys)) {
+      for (const k of provider.apiKeys) {
+        if (k) keys.push(k);
+      }
+    }
+    if (provider.apiKey) keys.push(provider.apiKey);
+
+    if (this._vault && Array.isArray(provider.secretIds)) {
+      for (const sid of provider.secretIds) {
+        const val = this._vault.getSecret(sid);
+        if (val) keys.push(val);
+      }
+    }
+    if (this._vault && provider.id) {
+      const directSecret = this._vault.getSecret(provider.id) || this._vault.getSecret(`provider:${provider.id}`);
+      if (directSecret && !keys.includes(directSecret)) keys.push(directSecret);
+    }
 
     if (keys.length === 0) return '';
     if (keys.length === 1) return keys[0];
@@ -53,19 +53,16 @@ export class NetworkClient {
     return keys[0];
   }
 
-  /**
-   * Проверка белого списка разрешённых исходящих доменов (Outbound Egress Allowlist — ТЗ 11).
-   * @param {string} targetUrl
-   */
   assertDomainAllowed(targetUrl) {
-    if (!this._allowedDomains || this._allowedDomains.length === 0) return;
+    const allowedDomains = this._getEgressAllowlist();
+    if (!Array.isArray(allowedDomains) || allowedDomains.length === 0) return;
+
     const hostname = new URL(targetUrl).hostname.toLowerCase();
-    const permitted = this._allowedDomains.some((rule) => {
+    const permitted = allowedDomains.some((rule) => {
       const clean = String(rule).trim().toLowerCase();
       if (!clean) return false;
       if (clean.startsWith('*.')) {
-        const suffix = clean.slice(1);
-        return hostname.endsWith(suffix);
+        return hostname.endsWith(clean.slice(1));
       }
       return hostname === clean;
     });
@@ -75,9 +72,10 @@ export class NetworkClient {
     }
   }
 
-  /**
-   * Потоковое выполнение запроса к LLM с поддержкой Cloudflare Worker прокси и Exponential Retry.
-   */
+  async streamAgentCompletion(options) {
+    return this.streamCompletion(options);
+  }
+
   async streamCompletion(options) {
     const {
       provider,
@@ -90,7 +88,7 @@ export class NetworkClient {
     } = options;
 
     if (!provider || provider.protocol === 'mock') {
-      this._onTransportStatus?.('Direct');
+      this._updateTransportStatus('Direct');
       return runMockStream({
         agent,
         messages,
@@ -128,9 +126,9 @@ export class NetworkClient {
 
       if (provider.transportMode === 'worker' && provider.workerUrl && provider.baseUrl) {
         reqSpec.headers['X-Prism-Target-Base'] = provider.baseUrl;
-        this._onTransportStatus?.('Worker Active');
+        this._updateTransportStatus('Worker Active');
       } else {
-        this._onTransportStatus?.('Direct');
+        this._updateTransportStatus('Direct');
       }
 
       this.assertDomainAllowed(reqSpec.url);
@@ -156,11 +154,12 @@ export class NetworkClient {
           const retryable = [429, 502, 503, 504].includes(response.status);
           if (retryable && attempt < maxRetries) {
             attempt += 1;
-            this._onTransportStatus?.(`Retrying (Attempt ${attempt})`);
+            this._updateTransportStatus(`Retrying (Attempt ${attempt})`);
             const retryAfterSec = Number(response.headers.get('Retry-After'));
-            const delayMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
-              ? retryAfterSec * 1000
-              : Math.min(8000, 600 * 2 ** (attempt - 1));
+            const delayMs =
+              Number.isFinite(retryAfterSec) && retryAfterSec > 0
+                ? retryAfterSec * 1000
+                : Math.min(8000, 600 * 2 ** (attempt - 1));
             await delayAbortable(delayMs, signal);
             continue;
           }
@@ -182,16 +181,13 @@ export class NetworkClient {
           throw err;
         }
         if (err instanceof TypeError) {
-          this._onTransportStatus?.('Offline / CORS Blocked');
+          this._updateTransportStatus('Offline / CORS Blocked');
         }
         throw err;
       }
     }
   }
 
-  /**
-   * Загрузка списка моделей с эндпоинта /models (ТЗ 7).
-   */
   async fetchModels(provider) {
     if (!provider || provider.protocol === 'mock') {
       return [
@@ -227,9 +223,6 @@ export class NetworkClient {
     return driver.parseModelsResponse(json);
   }
 
-  /**
-   * Встроенная диагностика подключения Ping / CORS / Auth (ТЗ 7).
-   */
   async testConnection(provider) {
     const startedAt = performance.now();
     try {
@@ -257,14 +250,13 @@ export class NetworkClient {
   async _consumeSseStream({ response, driver, signal, correlationId, messages, onChunk }) {
     if (!response.body) {
       const json = await response.json();
-      const parsed = driver.parseStreamChunk(JSON.stringify(json));
-      if (parsed.deltaText) onChunk?.(parsed.deltaText);
+      const parsed = driver.parseStreamChunk(json);
+      if (parsed.textDelta) onChunk?.(parsed.textDelta);
+      const pTokens = messages.reduce((s, m) => s + estimateTokenCount(m.content ?? m.text ?? ''), 0);
+      const cTokens = estimateTokenCount(parsed.textDelta || '');
       return {
-        text: parsed.deltaText || '',
-        usage: parsed.usage || {
-          inputTokens: messages.reduce((s, m) => s + estimateTokenCount(m.text), 0),
-          outputTokens: estimateTokenCount(parsed.deltaText || '')
-        },
+        text: parsed.textDelta || '',
+        usage: parsed.usage || { promptTokens: pTokens, completionTokens: cTokens, inputTokens: pTokens, outputTokens: cTokens },
         isEstimatedUsage: !parsed.usage
       };
     }
@@ -283,9 +275,9 @@ export class NetworkClient {
 
       try {
         const chunk = driver.parseStreamChunk(dataStr);
-        if (chunk.deltaText) {
-          accumulatedText += chunk.deltaText;
-          onChunk?.(chunk.deltaText);
+        if (chunk.textDelta) {
+          accumulatedText += chunk.textDelta;
+          onChunk?.(chunk.textDelta);
         }
         if (chunk.usage) {
           finalUsage = chunk.usage;
@@ -305,15 +297,13 @@ export class NetworkClient {
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split(/?
-/);
+        const lines = buffer.split(new RegExp('\r?\n'));
         buffer = lines.pop() || '';
         for (const line of lines) {
           processLine(line);
         }
       }
 
-      // Обработка финального остатка буфера без потери последнего чанка (ТЗ 5 PR-CHAT-05)
       if (buffer.trim()) {
         processLine(buffer);
       }
@@ -322,9 +312,13 @@ export class NetworkClient {
     }
 
     const estimated = !finalUsage;
+    const pTokens = messages.reduce((s, m) => s + estimateTokenCount(m.content ?? m.text ?? ''), 0);
+    const cTokens = estimateTokenCount(accumulatedText);
     const usage = finalUsage || {
-      inputTokens: messages.reduce((s, m) => s + estimateTokenCount(m.text), 0),
-      outputTokens: estimateTokenCount(accumulatedText)
+      promptTokens: pTokens,
+      completionTokens: cTokens,
+      inputTokens: pTokens,
+      outputTokens: cTokens
     };
 
     return {
@@ -334,14 +328,19 @@ export class NetworkClient {
     };
   }
 
+  _updateTransportStatus(status) {
+    this._onTransportStatus?.(status);
+    this._bus?.emit('transport:status', { status });
+  }
+
   _emitInspector(correlationId, payload) {
-    this._onInspectorEvent?.({
-      correlationId,
-      timestamp: Date.now(),
-      ...payload
-    });
+    const entry = { correlationId, timestamp: Date.now(), ...payload };
+    this._onInspectorEvent?.(entry);
+    this._bus?.emit('network:inspector', entry);
   }
 }
+
+export const NetworkClient = PrismNetworkClient;
 
 export function maskSensitiveHeaders(headers = {}) {
   const masked = {};

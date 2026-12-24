@@ -1,53 +1,51 @@
 <!doctype html>
-<html lang="ru">
+<html lang="ru" data-theme="dark-studio" data-density="comfortable" data-mode="simple">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="color-scheme" content="dark light" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; frame-src blob:; connect-src *;"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src *; worker-src 'self' blob:; frame-src blob:; object-src 'none'; base-uri 'self';"
     />
-    <title>PRISM — Браузерная мультиагентная студия (DAW/IDE)</title>
+    <title>PRISM — Универсальная браузерная мультиагентная среда</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230d1017'/%3E%3Cpolygon points='16,5 27,25 5,25' fill='none' stroke='%235b8def' stroke-width='2.5'/%3E%3C/svg%3E"
+    />
     <link rel="stylesheet" href="./css/tokens.css" />
     <link rel="stylesheet" href="./css/workbench.css" />
     <link rel="stylesheet" href="./css/components.css" />
   </head>
   <body>
-    <div id="prism-app" class="prism-shell" data-mode="simple" data-theme="dark-studio" data-density="comfortable" data-mobile-tab="chat">
-      <!-- Верхняя транспортная панель (Transport Bar) -->
+    <noscript>
+      <div style="padding:16px;background:#ef4444;color:#fff;text-align:center;">
+        Для работы PRISM необходимо включить JavaScript в настройках браузера.
+      </div>
+    </noscript>
+
+    <div id="prism-app" class="prism-shell" data-mobile-tab="chat">
       <header id="prism-transport" class="prism-transport" role="banner"></header>
 
-      <!-- Основная рабочая область DAW/IDE -->
       <main class="prism-workspace" role="main">
-        <!-- Левая панель навигации (Activity Bar — только в Pro Mode) -->
-        <nav id="prism-activity-bar" class="prism-activity-bar pro-only" aria-label="Панели студии"></nav>
+        <nav id="prism-activity-bar" class="prism-activity-bar pro-only" aria-label="Навигация студии"></nav>
 
-        <!-- Центральная зона: виртуализированная лента диалога и умный ввод -->
-        <section class="prism-stage" aria-label="Рабочая лента диалога">
+        <section class="prism-stage" aria-label="Рабочая область диалога">
           <div id="prism-feed" class="prism-feed-container"></div>
           <div id="prism-input" class="prism-input-container"></div>
         </section>
 
-        <!-- Разделитель сплит-панели -->
-        <div id="prism-resizer" class="prism-resizer pro-only" role="separator" aria-orientation="vertical" title="Изменить ширину инспектора"></div>
+        <div id="prism-resizer" class="prism-resizer pro-only" role="separator" aria-orientation="vertical"></div>
 
-        <!-- Правая панель инспекторов (Patchbay, Prompt Rack, X-Ray, Worker IDE, Vault, Assets, Diagnostics) -->
-        <aside id="prism-inspector" class="prism-inspector pro-only" aria-label="Инспектор студии">
-          <div id="prism-inspector-tabs" class="prism-inspector-tabs" role="tablist"></div>
-          <div id="prism-inspector-body" class="prism-inspector-body"></div>
-        </aside>
+        <aside id="prism-inspector" class="prism-inspector pro-only" aria-label="Инспектор студии"></aside>
       </main>
 
-      <!-- Нижняя мобильная навигация (< 768px) -->
-      <nav id="prism-mobile-nav" class="prism-mobile-nav" aria-label="Мобильная навигация">
-        <button type="button" class="active" data-mobile-tab="chat">Чат</button>
-        <button type="button" data-mobile-tab="inspector">Агенты / Граф</button>
-        <button type="button" data-mobile-tab="studio">Студия</button>
+      <nav class="prism-mobile-nav" aria-label="Мобильная навигация">
+        <button type="button" data-mobile-nav="chat" class="active">Чат</button>
+        <button type="button" data-mobile-nav="inspector">Агенты / Граф</button>
+        <button type="button" data-mobile-nav="studio">Студия</button>
       </nav>
 
-      <!-- Модальный слой (Command Palette, Шаблоны старта, Настройки) -->
-      <div id="prism-modal" class="prism-modal-backdrop" hidden></div>
+      <div id="prism-modal-backdrop" class="prism-modal-backdrop" hidden></div>
     </div>
 
     <script type="module" src="./js/app.js"></script>
