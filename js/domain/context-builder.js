@@ -8,6 +8,9 @@
 import { BUS_TYPE, USER_ID } from '../core/types.js';
 import { compileAgentSystemPrompt, estimateTokenCount } from './prompt-compiler.js';
 
+const NL = String.fromCharCode(10);
+const DOUBLE_NL = NL + NL;
+
 export function buildContextPackage(options) {
   const {
     agent,
@@ -23,7 +26,6 @@ export function buildContextPackage(options) {
   let usedTokens = 0;
   const xrayLayers = [];
 
-  // 1. Системный стек (Prompt Rack + переменные)
   const compiledSystem = compileAgentSystemPrompt({
     agent,
     workspace,
@@ -54,12 +56,11 @@ export function buildContextPackage(options) {
     items: systemItems
   });
 
-  // 2. Память комнаты (Memory Bank)
   const memoryEntries = Object.entries(workspace?.memoryBank || {});
   const memoryItems = [];
   if (!disabledSet.has('layer:memory') && memoryEntries.length > 0) {
     const memLines = memoryEntries.map(([k, v]) => `- ${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
-    const memBlock = ['[Memory Bank]', ...memLines].join('\n');
+    const memBlock = ['[Memory Bank]', ...memLines].join(NL);
     const memTok = estimateTokenCount(memBlock);
     systemSections.push(memBlock);
     usedTokens += memTok;
@@ -75,7 +76,6 @@ export function buildContextPackage(options) {
     items: memoryItems
   });
 
-  // 3. Временные закрепления (TTL Pins / Smart Pin)
   const pins = Array.isArray(workspace?.ttlPins) ? workspace.ttlPins : [];
   const pinItems = [];
   if (!disabledSet.has('layer:pins') && pins.length > 0) {
@@ -92,7 +92,7 @@ export function buildContextPackage(options) {
       });
     }
     if (pinTexts.length > 0) {
-      const pinBlock = ['[Pinned Context]', ...pinTexts].join('\n');
+      const pinBlock = ['[Pinned Context]', ...pinTexts].join(NL);
       const pinTok = estimateTokenCount(pinBlock);
       systemSections.push(pinBlock);
       usedTokens += pinTok;
@@ -106,7 +106,6 @@ export function buildContextPackage(options) {
     items: pinItems
   });
 
-  // 4. Окно диалога с фильтрацией по шинам, видимостью истории и матрицей совместимости Vision
   const rawMessages = Array.isArray(workspace?.messages) ? workspace.messages : [];
   const visibilityMode = agent?.historyVisibility?.mode || 'all';
   const allowedSenders = new Set(agent?.historyVisibility?.allowedSenderIds || []);
@@ -153,13 +152,13 @@ export function buildContextPackage(options) {
               `[Изображение "${att.name || 'image'}" заменено текстовой заглушкой: выбранная модель не поддерживает Vision]`
             );
           } else if (att.textContent) {
-            attNotes.push(`[Вложение: ${att.name}]\n${att.textContent}`);
+            attNotes.push(`[Вложение: ${att.name}]` + NL + att.textContent);
           } else {
             attNotes.push(`[Файл: ${att.name} (${att.mimeType || 'binary'})]`);
           }
         }
         if (attNotes.length > 0) {
-          msgText = [msgText, ...attNotes].filter(Boolean).join('\n');
+          msgText = [msgText, ...attNotes].filter(Boolean).join(NL);
         }
       }
 
@@ -194,7 +193,7 @@ export function buildContextPackage(options) {
   });
 
   return {
-    systemPrompt: systemSections.join('\n\n'),
+    systemPrompt: systemSections.join(DOUBLE_NL),
     messages: selectedMessages,
     xray: {
       totalBudget,
