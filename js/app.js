@@ -1,577 +1,328 @@
-// ==========================================
-// ТОЧКА ВХОДА (ADAPTIVE WORKSPACE)
-// ==========================================
+/**
+ * @fileoverview Главная точка входа PRISM v1.0 (ТЗ 3, 10, 12, 13, 14).
+ * Инициализирует микроядро (EventBus, StateStore, CommandRegistry, ModuleRegistry),
+ * слой хранения IndexedDB (4 домена + миграции), Web Crypto Vault, сетевой клиент,
+ * оркестратор, фоновые Web Workers, плагины UI-панелей и оболочку Workbench.
+ * @module app
+ */
 
-import { Storage } from '../core/storage.js';
-import { ChatStore } from '../core/chat-store.js';
-import { ProjectFS } from '../core/project-fs.js';
-import { Capabilities } from '../core/capabilities.js';
-import { getTheme, applyTheme, cycleTheme, THEME_LABEL } from '../tools/theme.js';
-import { $, escapeHtml } from '../tools/dom.js';
-import { toast } from '../tools/toast.js';
-import { renderIcons } from '../tools/icons.js';
-import { startVoiceInput } from '../tools/voice-input.js';
-import { dialogPrompt, dialogConfirm } from '../components/dialog.js';
-import { bindModalClose, openModal, closeModal } from '../components/modal.js';
-import { ChatPage } from '../pages/chat.js';
-import { SettingsPage } from '../pages/settings.js';
+import { PrismNetworkClient } from './adapters/network-client.js';
+import { CommandRegistry } from './core/command-registry.js';
+import { TypedEventBus } from './core/event-bus.js';
+import { ModuleRegistry } from './core/module-registry.js';
+import { StateStore } from './core/state-store.js';
+import { CORE_STATUS, TRANSPORT_STATUS } from './core/types.js';
+import { createStudioSchema, createWorkspaceSchema } from './domain/schemas.js';
+import { CheckpointManager } from './engine/checkpoint-manager.js';
+import { ExecutionTraceRecorder } from './engine/execution-trace.js';
+import { PrismOrchestrator } from './engine/orchestrator.js';
+import { applyProjectTemplate } from './presets/project-templates.js';
+import { WebCryptoVault } from './security/crypto-vault.js';
+import { AssetPoolManager } from './storage/asset-pool.js';
+import { PrismIdbAdapter } from './storage/idb-adapter.js';
+import { runIdbMigrations } from './storage/migrations.js';
+import { StudioRepository, WorkspaceRepository } from './storage/repositories.js';
+import { TabSyncManager } from './storage/tab-sync.js';
+import { ToastNotifier } from './ui/components/toast-notifier.js';
+import { AssetBrowserPanel } from './ui/panels/asset-browser.js';
+import { ContextXrayPanel } from './ui/panels/context-xray.js';
+import { PatchbayCanvasPanel } from './ui/panels/patchbay-canvas.js';
+import { PromptRackPanel } from './ui/panels/prompt-rack.js';
+import { SelfCheckPanel } from './ui/panels/self-check.js';
+import { VaultPanel } from './ui/panels/vault-panel.js';
+import { WorkerIdePanel } from './ui/panels/worker-ide.js';
+import { WorkbenchShell } from './ui/workbench-shell.js';
 
-function updateFilesBadge() {
-  const proj = ProjectFS.active();
-  const files = Object.values(proj.files || {});
-  const selectedCount = files.filter(f => f.selected).length;
-
-  const topBadge = $('filesCountBadge');
-  if (topBadge) {
-    topBadge.textContent = files.length ? `Файлы (${selectedCount}/${files.length})` : 'Файлы';
+/**
+ * Создаёт изолированный клиент для выполнения Pre/Post-хуков в Web Worker (ТЗ 5, 11).
+ */
+function createHooksWorkerRunner() {
+  if (typeof Worker === 'undefined') {
+    return async (_hookCode, payload) => payload;
   }
 
-  const pill = $('activeFilesPill');
-  if (pill) {
-    if (selectedCount > 0) {
-      pill.style.display = 'inline-flex';
-      pill.textContent = `📎 ${selectedCount} в контексте`;
-    } else {
-      pill.style.display = 'none';
-    }
-  }
-}
-
-function syncCapabilitiesUI() {
-  const union = Capabilities.getActiveUnion();
-  const popup = $('composerPopup');
-  const pillsHost = $('activeCapsPills');
-
-  if (popup) {
-    let capItems = '';
-    if (union.includes('thinking')) {
-      const on = Capabilities.activeToggles.thinking;
-      capItems += `<button type="button" data-cap-toggle="thinking">🧠 Глубокое мышление: <b>${on ? 'ВКЛ' : 'ВЫКЛ'}</b></button>`;
-    }
-    if (union.includes('webSearch')) {
-      const on = Capabilities.activeToggles.webSearch;
-      capItems += `<button type="button" data-cap-toggle="webSearch">🌐 Веб-поиск: <b>${on ? 'ВКЛ' : 'ВЫКЛ'}</b></button>`;
-    }
-
-    popup.innerHTML = `
-      <button type="button" data-cact="attach">📎 Прикрепить файл</button>
-      <button type="button" data-cact="files">📂 Файлы проекта</button>
-      <button type="button" data-cact="instr">📝 Инструкции проекта</button>
-      ${capItems}
-      <button type="button" data-cact="clear" class="danger">🧹 Очистить текст</button>
-    `;
+  let worker = null;
+  try {
+    worker = new Worker('./js/workers/hooks-sandbox.worker.js', { type: 'module' });
+  } catch {
+    return async (_hookCode, payload) => payload;
   }
 
-  if (pillsHost) {
-    const activePills = new Array();
-    if (Capabilities.activeToggles.thinking && union.includes('thinking')) {
-      activePills.push(`<span class="ctx-pill" data-cap-off="thinking">🧠 Мышление ✕</span>`);
-    }
-    if (Capabilities.activeToggles.webSearch && union.includes('webSearch')) {
-      activePills.push(`<span class="ctx-pill" data-cap-off="webSearch">🌐 Поиск ✕</span>`);
-    }
-    pillsHost.innerHTML = activePills.join('');
-    pillsHost.querySelectorAll('[data-cap-off]').forEach(el => {
-      el.onclick = () => {
-        Capabilities.toggleRuntimeFlag(el.dataset.capOff);
-        syncCapabilitiesUI();
+  return (hookCode, payload, timeoutMs = 2000) =>
+    new Promise((resolve, reject) => {
+      const requestId = `hook-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const timer = setTimeout(() => {
+        worker.removeEventListener('message', onMessage);
+        reject(new Error('Превышено время выполнения пользовательского хука в Web Worker'));
+      }, timeoutMs);
+
+      const onMessage = (event) => {
+        if (event.data?.requestId !== requestId) return;
+        clearTimeout(timer);
+        worker.removeEventListener('message', onMessage);
+        if (event.data.ok) {
+          resolve(event.data.result);
+        } else {
+          reject(new Error(event.data.error || 'Ошибка выполнения хука'));
+        }
       };
+
+      worker.addEventListener('message', onMessage);
+      worker.postMessage({ requestId, hookCode, payload });
     });
-  }
 }
 
-function updateProjectSelector() {
-  const sel = $('projectSelect');
-  if (!sel) return;
-  const names = ProjectFS.listNames();
-  sel.innerHTML = names.map(n => `<option value="${escapeHtml(n)}">${escapeHtml(n)}</option>`).join('');
-  sel.value = Storage.state.activeProject;
-}
-
-function init() {
-  Storage.init();
-  ChatStore.init();
-  ProjectFS.ensure(Storage.state.activeProject);
-
-  applyTheme(getTheme());
-  const themeLabel = $('themeLabel');
-  if (themeLabel) themeLabel.textContent = THEME_LABEL[getTheme()];
-
-  renderIcons();
-
-  ChatPage.init();
-  SettingsPage.init();
-
-  bindGlobalEvents();
-  updateProjectSelector();
-  updateTopSelectors();
-  updateFilesBadge();
-  syncCapabilitiesUI();
-  ChatPage.renderAll();
-  renderSidebar();
-
-  window.__chatPage = ChatPage;
-  window.__updateTopSelectors = updateTopSelectors;
-  window.__updateFilesBadge = updateFilesBadge;
-  window.__syncCapabilitiesUI = syncCapabilitiesUI;
-  window.__prismReady = true;
-
-  if (!Storage.state.models.length) {
-    toast('Добавьте провайдера и загрузите модели в Настройках', 'info', 5000);
-  }
-}
-
-function updateTopSelectors() {
-  const prevPrimary = $('primaryModel')?.value || '';
-  const prevDev = $('devModel')?.value || '';
-
-  const modelOpts = Storage.state.models.length
-    ? Storage.state.models.map((m) => {
-        const prov = Storage.state.providers.find(p => p.id === m.providerId);
-        return `<option value="${m.id}">${escapeHtml(m.name)} (${escapeHtml(prov?.title || '?')})</option>`;
-      }).join('')
-    : '<option value="">Нет добавленных моделей</option>';
-
-  const primaryModel = $('primaryModel');
-  const devModel = $('devModel');
-  if (primaryModel) primaryModel.innerHTML = modelOpts;
-  if (devModel) devModel.innerHTML = modelOpts;
-
-  if (Storage.state.models.some(m => m.id === prevPrimary)) primaryModel.value = prevPrimary;
-  if (Storage.state.models.some(m => m.id === prevDev)) devModel.value = prevDev;
-  else if (Storage.state.models.length > 1 && devModel) devModel.selectedIndex = 1;
-}
-
-function findChatMatch(chat, q) {
-  if (!q) return { matched: true, snippet: '' };
-  if (chat.title.toLowerCase().includes(q)) return { matched: true, snippet: '' };
-
-  const msgs = chat.messages || new Array();
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    const text = String(msgs.at(i).text || '');
-    const idx = text.toLowerCase().indexOf(q);
-    if (idx !== -1) {
-      const start = Math.max(0, idx - 18);
-      const end = Math.min(text.length, idx + q.length + 32);
-      const raw = (start > 0 ? '…' : '') + text.slice(start, end).replace(/\s+/g, ' ') + (end < text.length ? '…' : '');
-      return { matched: true, snippet: raw };
-    }
-  }
-  return { matched: false, snippet: '' };
-}
-
-function exportChatToTxt(chat) {
-  const msgs = chat.messages || new Array();
-  if (!msgs.length) {
-    toast('В этом чате пока нет сообщений', 'error');
-    return;
-  }
-  const header = `ПРОЕКТ: ${Storage.state.activeProject}\nЧАТ: ${chat.title}\nЭКСПОРТИРОВАНО: ${new Date().toLocaleString('ru-RU')}\n${'='.repeat(50)}\n\n`;
-  const body = msgs.map(m => `[${m.time || ''}] ${m.title || m.roleClass}:\n${m.text}`).join(`\n\n${'-'.repeat(40)}\n\n`);
-  const blob = new Blob(new Array(header + body), { type: 'text/plain;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  const safeTitle = String(chat.title || 'chat').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
-  a.download = `${safeTitle}.txt`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(a.href);
-  toast('Чат экспортирован в .txt', 'success');
-}
-
-function renderSidebar() {
-  const listEl = $('chatList');
-  if (!listEl) return;
-
-  const q = String($('chatSearch')?.value || '').trim().toLowerCase();
-  const projectChats = ChatStore.forProject(Storage.state.activeProject);
-  const entries = new Array();
-  for (const c of projectChats) {
-    const res = findChatMatch(c, q);
-    if (res.matched) entries.push({ chat: c, snippet: res.snippet });
+/**
+ * Создаёт планировщик задержек в фоновом Web Worker против троттлинга вкладок (ТЗ 14, 16).
+ */
+function createBackgroundDelayFn() {
+  if (typeof Worker === 'undefined') {
+    return (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
-  let html = '';
-  let lastGroup = '';
-
-  const groupLabel = (chat) => {
-    const ts = Number(String(chat.id).replace('chat_', '')) || 0;
-    const startToday = new Date().setHours(0, 0, 0, 0);
-    const day = 86400000;
-    if (ts >= startToday) return 'Сегодня';
-    if (ts >= startToday - day) return 'Вчера';
-    if (ts >= startToday - 6 * day) return 'На этой неделе';
-    return 'Ранее';
-  };
-
-  entries.forEach(({ chat: c, snippet }) => {
-    const g = groupLabel(c);
-    if (g !== lastGroup) {
-      html += `<div class="chat-group">${g}</div>`;
-      lastGroup = g;
-    }
-    const sub = snippet
-      ? `<div class="text-muted" style="font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:2px;">${escapeHtml(snippet)}</div>`
-      : '';
-    html += `
-      <div class="chat-item ${c.id === ChatStore.activeId ? 'active' : ''}" data-id="${c.id}">
-        <div style="flex:1; min-width:0;">
-          <div class="chat-item-title">${escapeHtml(c.title)}</div>
-          ${sub}
-        </div>
-        <button class="chat-more-btn" data-more="${c.id}" title="Действия">⋯</button>
-      </div>`;
-  });
-
-  listEl.innerHTML = html || '<div class="empty-state">Ничего не найдено</div>';
-  renderIcons();
-
-  listEl.querySelectorAll('.chat-item').forEach((el) => {
-    el.onclick = (e) => {
-      if (e.target.closest('.chat-more-btn')) return;
-      ChatStore.activeId = el.dataset.id;
-      renderSidebar();
-      ChatPage.renderAll();
-      if (window.innerWidth <= 768) closeSidebar();
-    };
-  });
-
-  listEl.querySelectorAll('.chat-more-btn').forEach((btn) => {
-    btn.onclick = (e) => {
-      e.stopPropagation();
-      const id = btn.dataset.more;
-      const rect = btn.getBoundingClientRect();
-      openChatPopup(id, rect);
-    };
-  });
-}
-
-function openChatPopup(chatId, rect) {
-  const popup = document.getElementById('chatPopup');
-  if (!popup) return;
-
-  popup.dataset.chatId = chatId;
-  popup.classList.add('open');
-
-  const left = Math.min(rect.left, window.innerWidth - 180);
-  const top = rect.bottom + 4;
-  popup.style.left = left + 'px';
-  popup.style.top = top + 'px';
-
-  const close = () => {
-    popup.classList.remove('open');
-    document.removeEventListener('click', close, true);
-  };
-
-  setTimeout(() => {
-    document.addEventListener('click', close, true);
-  }, 10);
-
-  popup.onclick = async (e) => {
-    const action = e.target.dataset.action;
-    if (!action) return;
-
-    const chat = ChatStore.chats.find(c => c.id === chatId);
-    if (!chat) return;
-
-    popup.classList.remove('open');
-
-    if (action === 'rename') {
-      const name = await dialogPrompt('Новое название чата:', chat.title);
-      if (name) {
-        ChatStore.rename(chatId, name);
-        renderSidebar();
-      }
-    } else if (action === 'export') {
-      exportChatToTxt(chat);
-    } else if (action === 'files') {
-      ChatStore.activeId = chatId;
-      renderSidebar();
-      ChatPage.renderAll();
-      import('../pages/files.js').then(({ renderFilesModal }) => {
-        renderFilesModal(() => { updateTopSelectors(); updateFilesBadge(); });
-        openModal('filesModal');
-      });
-    } else if (action === 'delete') {
-      if (!(await dialogConfirm(`Удалить чат «${chat.title}»?`, { danger: true, okText: 'Удалить' }))) return;
-      ChatStore.remove(chatId);
-      renderSidebar();
-      ChatPage.renderAll();
-    }
-  };
-}
-
-function openProjectSettingsModal() {
-  const proj = ProjectFS.active();
-  const titleEl = $('projectModalTitle');
-  const inp = $('projectInstructionsInput');
-  if (titleEl) titleEl.textContent = `Проект: ${Storage.state.activeProject}`;
-  if (inp) inp.value = proj.instructions || '';
-  openModal('projectModal');
-}
-
-function openSidebar() {
-  const sb = $('sidebar');
-  if (!sb) return;
-  if (window.innerWidth <= 768) {
-    sb.classList.add('open');
-    $('sidebarBackdrop')?.classList.add('open');
-  } else {
-    sb.classList.remove('collapsed');
-  }
-}
-
-function closeSidebar() {
-  const sb = $('sidebar');
-  if (!sb) return;
-  if (window.innerWidth <= 768) {
-    sb.classList.remove('open');
-    $('sidebarBackdrop')?.classList.remove('open');
-  } else {
-    sb.classList.add('collapsed');
-  }
-}
-
-function bindGlobalEvents() {
-  const openBtn = $('btnOpenSidebar');
-  if (openBtn) openBtn.onclick = openSidebar;
-  const closeBtn = $('btnCloseSidebar');
-  if (closeBtn) closeBtn.onclick = closeSidebar;
-  const backdrop = $('sidebarBackdrop');
-  if (backdrop) backdrop.onclick = closeSidebar;
-
-  const brandLogo = $('brandLogo');
-  if (brandLogo) {
-    brandLogo.onclick = () => {
-      if ($('sidebar')?.classList.contains('collapsed')) openSidebar();
-    };
+  let worker = null;
+  try {
+    worker = new Worker('./js/workers/queue-scheduler.worker.js', { type: 'module' });
+  } catch {
+    return (ms) => new Promise((r) => setTimeout(r, ms));
   }
 
-  const projSel = $('projectSelect');
-  if (projSel) {
-    projSel.onchange = (e) => {
-      ProjectFS.setActive(e.target.value);
-      ChatStore.active();
-      updateFilesBadge();
-      renderSidebar();
-      ChatPage.renderAll();
-      toast(`Активный проект: ${e.target.value}`);
-    };
-  }
-
-  const newProjBtn = $('btnNewProject');
-  if (newProjBtn) {
-    newProjBtn.onclick = async () => {
-      const name = await dialogPrompt('Название нового проекта:');
-      if (!name) return;
-      try {
-        ProjectFS.createProject(name);
-        ChatStore.create('Новый чат', name);
-        updateProjectSelector();
-        updateFilesBadge();
-        renderSidebar();
-        ChatPage.renderAll();
-        toast(`Проект «${name}» создан`, 'success');
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-    };
-  }
-
-  const projSettingsBtn = $('btnProjectSettings');
-  if (projSettingsBtn) projSettingsBtn.onclick = openProjectSettingsModal;
-
-  const saveProjBtn = $('btnSaveProject');
-  if (saveProjBtn) {
-    saveProjBtn.onclick = () => {
-      ProjectFS.setInstructions($('projectInstructionsInput')?.value || '');
-      closeModal('projectModal');
-      toast('Инструкции проекта сохранены', 'success');
-    };
-  }
-
-  const delProjBtn = $('btnDeleteProject');
-  if (delProjBtn) {
-    delProjBtn.onclick = async () => {
-      const cur = Storage.state.activeProject;
-      if (!(await dialogConfirm(`Удалить проект «${cur}» и его файлы?`, { danger: true, okText: 'Удалить' }))) return;
-      try {
-        ProjectFS.deleteProject(cur);
-        ChatStore.active();
-        updateProjectSelector();
-        updateFilesBadge();
-        renderSidebar();
-        ChatPage.renderAll();
-        closeModal('projectModal');
-        toast(`Проект «${cur}» удалён`, 'success');
-      } catch (err) {
-        toast(err.message, 'error');
-      }
-    };
-  }
-
-  const newChatBtn = $('btnNewChat');
-  if (newChatBtn) {
-    newChatBtn.onclick = () => {
-      ChatStore.create('Новый чат', Storage.state.activeProject);
-      renderSidebar();
-      ChatPage.renderAll();
-      if (window.innerWidth <= 768) closeSidebar();
-    };
-  }
-
-  const search = $('chatSearch');
-  if (search) search.oninput = renderSidebar;
-
-  const themeBtn = $('btnTheme');
-  if (themeBtn) {
-    themeBtn.onclick = () => {
-      const mode = cycleTheme();
-      if ($('themeLabel')) $('themeLabel').textContent = THEME_LABEL[mode];
-    };
-  }
-
-  const modeSelect = $('modeSelect');
-  if (modeSelect) {
-    modeSelect.onchange = (e) => {
-      const devModel = $('devModel');
-      const twoModels = e.target.value === 'chain' || e.target.value === 'opponents';
-      if (devModel) devModel.style.display = twoModels ? 'inline-block' : 'none';
-    };
-  }
-
-  const sendBtn = $('btnSend');
-  if (sendBtn) {
-    sendBtn.onclick = () => {
-      if (ChatPage.isBusy()) ChatPage.abort();
-      else ChatPage.handleSend();
-    };
-  }
-
-  const promptInput = $('promptInput');
-  if (promptInput) {
-    promptInput.onkeydown = (e) => {
-      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
-        e.preventDefault();
-        ChatPage.handleSend();
-      }
-    };
-    promptInput.oninput = (e) => {
-      e.target.style.height = 'auto';
-      e.target.style.height = Math.min(e.target.scrollHeight, 180) + 'px';
-    };
-  }
-
-  const triggerVoice = () => {
-    startVoiceInput((txt) => {
-      const input = $('promptInput');
-      if (input) {
-        input.value += (input.value ? ' ' : '') + txt;
-        input.dispatchEvent(new Event('input'));
-      }
-    });
-  };
-
-  const voiceBtn = $('btnVoice');
-  if (voiceBtn) voiceBtn.onclick = triggerVoice;
-
-  const openFilesModal = () => {
-    if (window.innerWidth <= 768) closeSidebar();
-    import('../pages/files.js').then(({ renderFilesModal }) => {
-      renderFilesModal(() => { updateTopSelectors(); updateFilesBadge(); });
-      openModal('filesModal');
-    }).catch(() => {
-      toast('Ошибка открытия файлов проекта', 'error');
-    });
-  };
-
-  const filesBtn = $('btnFiles');
-  if (filesBtn) filesBtn.onclick = openFilesModal;
-
-  const activePill = $('activeFilesPill');
-  if (activePill) activePill.onclick = openFilesModal;
-
-  const plusBtn = $('btnComposerPlus');
-  const compPopup = $('composerPopup');
-  const quickUploader = $('quickFileUploader');
-
-  if (plusBtn && compPopup) {
-    plusBtn.onclick = (e) => {
-      e.stopPropagation();
-      syncCapabilitiesUI();
-      compPopup.classList.toggle('open');
-    };
-
-    document.addEventListener('click', (e) => {
-      if (!e.target.closest('#composerPopup') && !e.target.closest('#btnComposerPlus')) {
-        compPopup.classList.remove('open');
-      }
-    });
-
-    compPopup.onclick = (e) => {
-      const btn = e.target.closest('button');
-      if (!btn) return;
-      const act = btn.dataset?.cact;
-      const capToggle = btn.dataset?.capToggle;
-      compPopup.classList.remove('open');
-
-      if (capToggle) {
-        Capabilities.toggleRuntimeFlag(capToggle);
-        syncCapabilitiesUI();
+  return (delayMs, signal) =>
+    new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve();
         return;
       }
-
-      if (act === 'attach' && quickUploader) {
-        quickUploader.click();
-      } else if (act === 'files') {
-        openFilesModal();
-      } else if (act === 'instr') {
-        openProjectSettingsModal();
-      } else if (act === 'clear' && promptInput) {
-        promptInput.value = '';
-        promptInput.dispatchEvent(new Event('input'));
-        promptInput.focus();
-      }
-    };
-  }
-
-  if (quickUploader) {
-    quickUploader.onchange = async (e) => {
-      const files = e.target.files;
-      if (!files || !files.length) return;
-      const chat = ChatStore.active();
-      if (!chat.files) chat.files = {};
-      const proj = ProjectFS.active();
-      let added = 0;
-
-      for (const file of files) {
-        if (file.size > 1500000 || (file.type && file.type.startsWith('image/'))) {
-          toast(`Пропущен (не текст или слишком большой): ${file.name}`, 'error');
-          continue;
+      const timerId = `tmr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const cleanup = () => {
+        worker.removeEventListener('message', onMessage);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onMessage = (event) => {
+        if (event.data?.type === 'fired' && event.data?.timerId === timerId) {
+          cleanup();
+          resolve();
         }
-        const text = await file.text();
-        proj.files[file.name] = { content: text, selected: true };
-        chat.files[file.name] = { content: text, selected: true };
-        added++;
-      }
-
-      if (added) {
-        ChatStore.save();
-        Storage.save();
-        updateFilesBadge();
-        toast(`Прикреплено файлов: ${added}`, 'success');
-      }
-      quickUploader.value = '';
-    };
-  }
-
-  window.addEventListener('storage-error', (e) => {
-    toast(e.detail || 'Ошибка сохранения данных в память браузера', 'error', 4000);
-  });
-
-  bindModalClose();
+      };
+      const onAbort = () => {
+        worker.postMessage({ type: 'cancel', timerId });
+        cleanup();
+        resolve();
+      };
+      worker.addEventListener('message', onMessage);
+      signal?.addEventListener('abort', onAbort, { once: true });
+      worker.postMessage({ type: 'schedule', timerId, delayMs });
+    });
 }
 
-init();
+async function bootstrapPrism() {
+  const toast = new ToastNotifier();
 
+  // 1. Запрос постоянного хранилища (ТЗ 10, 16)
+  if (navigator.storage && typeof navigator.storage.persist === 'function') {
+    navigator.storage.persist().catch(() => {});
+  }
+
+  // 2. Инициализация IndexedDB (4 домена) и идемпотентных миграций со снимком отката
+  const db = new PrismIdbAdapter();
+  await db.open();
+  await runIdbMigrations(db, 1);
+
+  const studioRepo = new StudioRepository(db);
+  const workspaceRepo = new WorkspaceRepository(db);
+  const assetPool = new AssetPoolManager(db);
+  const vault = new WebCryptoVault(db);
+  await vault.init();
+
+  // 3. Инициализация микроядра (EventBus, StateStore, CommandRegistry, ModuleRegistry)
+  const bus = new TypedEventBus();
+  const initialStudio = (await studioRepo.loadStudio()) || createStudioSchema();
+  const savedWorkspaces = await workspaceRepo.list();
+  const initialWorkspace = savedWorkspaces[0] || createWorkspaceSchema();
+
+  const store = new StateStore({
+    studio: initialStudio,
+    workspace: initialWorkspace,
+    runtime: {
+      coreStatus: CORE_STATUS.IDLE,
+      transportStatus: TRANSPORT_STATUS.DIRECT,
+      breakpointsEnabled: false,
+      stepCount: 0,
+      agentStatuses: {},
+      sessionUsage: {
+        promptTokens: 0,
+        completionTokens: 0,
+        totalTokens: 0,
+        estimatedCostUsd: 0
+      },
+      executionTrace: [],
+      checkpoints: []
+    }
+  });
+
+  // Если это первый запуск (нет сохранённых комнат), применяем пресет «Демо-песочница без ключа»
+  if (savedWorkspaces.length === 0) {
+    applyProjectTemplate(store, 'demo-sandbox');
+  }
+
+  const commands = new CommandRegistry(bus);
+  const registry = new ModuleRegistry({ bus, store, commands });
+
+  // 4. Межвкладочная синхронизация метаданных через BroadcastChannel (без передачи секретов)
+  const tabSync = new TabSyncManager({
+    onRemoteChange: async (msg) => {
+      if (msg.domain === 'studio') {
+        const freshStudio = await studioRepo.loadStudio();
+        if (freshStudio) store.set('studio', freshStudio, { silent: false });
+      } else if (msg.domain === 'workspace' && msg.entityId === store.get('workspace.id')) {
+        const freshWs = await workspaceRepo.getById(msg.entityId);
+        if (freshWs) store.set('workspace', freshWs, { silent: false });
+      }
+    }
+  });
+
+  // Автосохранение изменений в IndexedDB
+  let saveTimer = null;
+  const schedulePersist = (domain) => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(async () => {
+      if (domain === 'studio') {
+        await studioRepo.saveStudio(store.get('studio'));
+        tabSync.notifyChange('studio', 'default');
+      } else if (domain === 'workspace') {
+        const ws = store.get('workspace');
+        if (!ws.ephemeral) {
+          await workspaceRepo.save(ws);
+          tabSync.notifyChange('workspace', ws.id);
+        }
+      }
+    }, 250);
+  };
+
+  store.watch('studio', () => schedulePersist('studio'));
+  store.watch('workspace', () => schedulePersist('workspace'));
+
+  // 5. Сетевой клиент, трассировка, контрольные точки и оркестратор
+  const networkClient = new PrismNetworkClient({
+    vault,
+    bus,
+    getEgressAllowlist: () => store.get('studio.egressAllowlist') || []
+  });
+
+  const traceRecorder = new ExecutionTraceRecorder(store);
+  const checkpointManager = new CheckpointManager({ store, bus });
+  const runHookInWorker = createHooksWorkerRunner();
+  const delayInWorker = createBackgroundDelayFn();
+
+  const orchestrator = new PrismOrchestrator({
+    store,
+    bus,
+    networkClient,
+    checkpointManager,
+    traceRecorder,
+    runHookInWorker,
+    delayFn: delayInWorker
+  });
+
+  // Предупреждение при срабатывании детектора зацикливания или лимитов
+  bus.on('engine:halted', ({ reason }) => {
+    toast.show(`Очередь остановлена: ${reason}`, { type: 'warn', durationMs: 6000 });
+  });
+
+  // 6. Регистрация декларативных UI-панелей через ModuleRegistry (ADR-03)
+  registry.registerModule(PatchbayCanvasPanel);
+  registry.registerModule(PromptRackPanel);
+  registry.registerModule(ContextXrayPanel);
+  registry.registerModule(WorkerIdePanel);
+  registry.registerModule(VaultPanel);
+  registry.registerModule(AssetBrowserPanel);
+  registry.registerModule(SelfCheckPanel);
+
+  // 7. Монтирование главной оболочки Workbench DAW/IDE
+  const shell = new WorkbenchShell({
+    store,
+    bus,
+    commands,
+    registry,
+    orchestrator,
+    checkpointManager,
+    assetPool,
+    vault,
+    networkClient
+  });
+
+  // 8. Регистрация системных команд (для Command Palette и горячих клавиш)
+  commands.register({
+    id: 'app.toggleMode',
+    title: 'Переключить режим Simple / Pro Mode',
+    category: 'Вид',
+    shortcut: 'F10',
+    execute: () => {
+      const next = store.get('studio.mode') === 'simple' ? 'pro' : 'simple';
+      store.set('studio.mode', next);
+    }
+  });
+
+  commands.register({
+    id: 'ui.openCommandPalette',
+    title: 'Открыть командную палитру',
+    category: 'Навигация',
+    shortcut: 'Ctrl+K',
+    execute: () => shell.openCommandPalette()
+  });
+
+  commands.register({
+    id: 'ui.openTemplatesModal',
+    title: 'Выбрать шаблон старта (Demo / Цепочка / Пустой холст)',
+    category: 'Проект',
+    execute: () => shell.openTemplatesModal()
+  });
+
+  commands.register({
+    id: 'ui.openStudioSettings',
+    title: 'Настройки Студии (Тема и Плотность)',
+    category: 'Настройки',
+    execute: () => shell.openStudioSettingsModal()
+  });
+
+  commands.register({
+    id: 'engine.createCheckpoint',
+    title: 'Создать контрольную точку (Checkpoint)',
+    category: 'Время',
+    execute: () => {
+      checkpointManager.createCheckpoint('Ручная точка');
+      toast.show('Контрольная точка сохранена.');
+    }
+  });
+
+  commands.register({
+    id: 'engine.stop',
+    title: 'Остановить активную очередь',
+    category: 'Транспорт',
+    execute: () => orchestrator.stop('Остановлено из Command Palette')
+  });
+
+  shell.mount();
+
+  // Экспортируем отладочный интерфейс только для диагностики и автотестов
+  window.__PRISM__ = {
+    version: '1.0.0',
+    bus,
+    store,
+    commands,
+    registry,
+    orchestrator,
+    checkpointManager,
+    vault,
+    assetPool,
+    networkClient
+  };
+}
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootstrapPrism, { once: true });
+  } else {
+    bootstrapPrism();
+  }
+}

@@ -1,239 +1,55 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="ru">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <meta name="theme-color" content="#131314" />
-  <meta name="color-scheme" content="dark light" />
-  <meta name="description" content="Модульный агрегатор нейросетей с поддержкой GitHub и офлайн-режима." />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Prism" />
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark light" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src 'self' blob:; frame-src blob:; connect-src *;"
+    />
+    <title>PRISM — Браузерная мультиагентная студия (DAW/IDE)</title>
+    <link rel="stylesheet" href="./css/tokens.css" />
+    <link rel="stylesheet" href="./css/workbench.css" />
+    <link rel="stylesheet" href="./css/components.css" />
+  </head>
+  <body>
+    <div id="prism-app" class="prism-shell" data-mode="simple" data-theme="dark-studio" data-density="comfortable" data-mobile-tab="chat">
+      <!-- Верхняя транспортная панель (Transport Bar) -->
+      <header id="prism-transport" class="prism-transport" role="banner"></header>
 
-  <title>Prism — AI Chat Aggregator</title>
-  <link rel="icon" href="data:," />
-  <link rel="manifest" href="./manifest.json" />
+      <!-- Основная рабочая область DAW/IDE -->
+      <main class="prism-workspace" role="main">
+        <!-- Левая панель навигации (Activity Bar — только в Pro Mode) -->
+        <nav id="prism-activity-bar" class="prism-activity-bar pro-only" aria-label="Панели студии"></nav>
 
-  <link rel="stylesheet" href="./css/variables.css" />
-  <link rel="stylesheet" href="./css/reset.css" />
-  <link rel="stylesheet" href="./css/layout.css" />
-  <link rel="stylesheet" href="./css/components.css" />
+        <!-- Центральная зона: виртуализированная лента диалога и умный ввод -->
+        <section class="prism-stage" aria-label="Рабочая лента диалога">
+          <div id="prism-feed" class="prism-feed-container"></div>
+          <div id="prism-input" class="prism-input-container"></div>
+        </section>
 
-  <script>
-    (function () {
-      var s = document.createElement('script');
-      s.defer = true;
-      s.src = 'https://' + 'cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
-      document.head.appendChild(s);
-    })();
-  </script>
-</head>
-<body>
-  <div class="layout">
-    <!-- ===== САЙДБАР ===== -->
-    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
-    <aside class="sidebar" id="sidebar">
-      <div class="sidebar-header">
-        <div class="sidebar-brand" id="brandLogo" title="Prism">
-          <svg class="brand-emblem" viewBox="0 0 28 28" fill="none">
-            <defs>
-              <linearGradient id="prismGrad" x1="2" y1="2" x2="26" y2="26" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#4285f4"/>
-                <stop offset="50%" stop-color="#9b72cb"/>
-                <stop offset="100%" stop-color="#d96570"/>
-              </linearGradient>
-            </defs>
-            <polygon points="14,2 26,23 2,23" stroke="url(#prismGrad)" stroke-width="2.2" fill="rgba(168,199,250,0.1)" stroke-linejoin="round"/>
-            <line x1="14" y1="2" x2="14" y2="23" stroke="url(#prismGrad)" stroke-width="1.6" stroke-opacity="0.75"/>
-            <line x1="14" y1="14" x2="26" y2="23" stroke="#9b72cb" stroke-width="1.5" stroke-opacity="0.65"/>
-            <line x1="14" y1="14" x2="2" y2="23" stroke="#4285f4" stroke-width="1.5" stroke-opacity="0.65"/>
-          </svg>
-          <span class="brand-text">Prism</span>
-        </div>
-        <button class="btn-icon sidebar-close-btn" id="btnCloseSidebar" data-icon="menu" title="Свернуть меню"></button>
-      </div>
+        <!-- Разделитель сплит-панели -->
+        <div id="prism-resizer" class="prism-resizer pro-only" role="separator" aria-orientation="vertical" title="Изменить ширину инспектора"></div>
 
-      <div class="sidebar-top-action">
-        <button class="new-chat-pill" id="btnNewChat" title="Новый чат">
-          <span data-icon="plus" style="display:inline-flex;"></span>
-          <span class="nav-label">Новый чат</span>
-        </button>
-      </div>
+        <!-- Правая панель инспекторов (Patchbay, Prompt Rack, X-Ray, Worker IDE, Vault, Assets, Diagnostics) -->
+        <aside id="prism-inspector" class="prism-inspector pro-only" aria-label="Инспектор студии">
+          <div id="prism-inspector-tabs" class="prism-inspector-tabs" role="tablist"></div>
+          <div id="prism-inspector-body" class="prism-inspector-body"></div>
+        </aside>
+      </main>
 
-      <!-- Пространство Проекта -->
-      <div class="sidebar-search" style="display:flex; gap:6px; align-items:center;">
-        <select id="projectSelect" class="select" style="flex:1; height:36px; border-radius:999px; background:var(--bg-elev); border:none; font-size:13px;" title="Активный проект"></select>
-        <button class="btn-icon" id="btnProjectSettings" data-icon="edit" style="width:34px; height:34px; min-width:34px;" title="Инструкции проекта"></button>
-        <button class="btn-icon" id="btnNewProject" data-icon="folderPlus" style="width:34px; height:34px; min-width:34px;" title="Новый проект"></button>
-      </div>
+      <!-- Нижняя мобильная навигация (< 768px) -->
+      <nav id="prism-mobile-nav" class="prism-mobile-nav" aria-label="Мобильная навигация">
+        <button type="button" class="active" data-mobile-tab="chat">Чат</button>
+        <button type="button" data-mobile-tab="inspector">Агенты / Граф</button>
+        <button type="button" data-mobile-tab="studio">Студия</button>
+      </nav>
 
-      <div class="sidebar-search">
-        <input type="search" id="chatSearch" placeholder="Поиск по чатам..." aria-label="Поиск по чатам" />
-      </div>
-
-      <div class="sidebar-content" id="chatList"></div>
-
-      <div class="sidebar-footer">
-        <button class="btn btn-ghost btn-block" id="btnSettings" title="Настройки">
-          <span data-icon="settings"></span>
-          <span class="nav-label">Настройки</span>
-        </button>
-        <button class="btn btn-ghost btn-block" id="btnTheme" title="Сменить тему">
-          <span id="themeLabel">🌓 Тема: авто</span>
-        </button>
-      </div>
-    </aside>
-
-    <!-- ===== ОСНОВНАЯ ЧАСТЬ ===== -->
-    <main class="main">
-      <header class="main-header">
-        <div class="header-left">
-          <button class="btn-icon mobile-only" id="btnOpenSidebar" data-icon="menu" title="Открыть меню"></button>
-          <select id="modeSelect" class="select" style="width:auto; min-width:105px; max-width:140px;">
-            <option value="solo">Solo</option>
-            <option value="chain">Команда</option>
-            <option value="opponents">Оппоненты</option>
-            <option value="compare">Консилиум</option>
-          </select>
-          <select id="primaryModel" class="select" style="width:auto; min-width:135px; max-width:230px;"></select>
-          <select id="devModel" class="select" style="width:auto; min-width:135px; max-width:230px; display:none;"></select>
-        </div>
-        <div class="header-right">
-          <button class="btn btn-ghost" id="btnFiles" style="border-radius:999px; padding:0 12px;" title="Файлы проекта">
-            <span data-icon="folder" style="display:inline-flex;"></span>
-            <span id="filesCountBadge" style="font-size:12.5px;">Файлы</span>
-          </button>
-        </div>
-      </header>
-
-      <div class="status-line" id="statusBar"></div>
-
-      <div class="main-content">
-        <div class="messages-container" id="chatArea"></div>
-        <button class="scroll-down" id="btnScrollDown" style="display:none;" title="Вниз">↓</button>
-      </div>
-
-      <div class="input-wrapper">
-        <div class="composer-box" style="position:relative;">
-          <div class="composer-popup" id="composerPopup"></div>
-
-          <textarea id="promptInput" rows="1" placeholder="Спросите Prism..."></textarea>
-
-          <div class="composer-toolbar">
-            <div class="composer-tools-left" id="composerToolsLeft">
-              <button class="btn-icon" id="btnComposerPlus" data-icon="plus" title="Инструменты и файлы"></button>
-              <input type="file" id="quickFileUploader" multiple hidden />
-              <span class="ctx-pill" id="activeFilesPill" style="display:none;" title="Активные файлы в контексте"></span>
-              <span id="activeCapsPills" style="display:inline-flex; gap:4px; flex-wrap:wrap;"></span>
-            </div>
-            <div class="composer-tools-right">
-              <button class="btn-icon" id="btnVoice" data-icon="mic" title="Голосовой ввод"></button>
-              <button class="btn send-btn" id="btnSend" data-icon="arrowUp" title="Отправить"></button>
-            </div>
-          </div>
-        </div>
-      </div>
-    </main>
-  </div>
-
-  <!-- Модалка: Инструкции проекта -->
-  <div class="modal" id="projectModal">
-    <div class="modal-content" style="max-width:640px;">
-      <div class="modal-header">
-        <span id="projectModalTitle">Настройки проекта</span>
-        <button class="btn-icon" data-close-modal data-icon="x"></button>
-      </div>
-      <div class="modal-body">
-        <div class="form-group">
-          <label class="form-label">Системные инструкции проекта (действуют для всех ИИ во всех чатах этого проекта)</label>
-          <textarea class="textarea" id="projectInstructionsInput" rows="8" placeholder="Опишите архитектуру, стек технологий, правила стиля или цели проекта..."></textarea>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-danger" id="btnDeleteProject" style="margin-right:auto;">Удалить проект</button>
-        <button type="button" class="btn" data-close-modal>Отмена</button>
-        <button type="button" class="btn btn-primary" id="btnSaveProject">Сохранить</button>
-      </div>
+      <!-- Модальный слой (Command Palette, Шаблоны старта, Настройки) -->
+      <div id="prism-modal" class="prism-modal-backdrop" hidden></div>
     </div>
-  </div>
 
-  <!-- Модалка: Файлы проекта -->
-  <div class="modal" id="filesModal">
-    <div class="modal-content">
-      <div class="modal-header">
-        <span>Файлы проекта</span>
-        <button class="btn-icon" data-close-modal data-icon="x"></button>
-      </div>
-      <div class="modal-body" id="filesModalBody"></div>
-    </div>
-  </div>
-
-  <!-- Модалка: Настройки -->
-  <div class="modal modal-fullscreen" id="settingsModal">
-    <div class="modal-content">
-      <div class="modal-header">
-        <span>Настройки</span>
-        <button class="btn-icon" data-close-modal data-icon="x"></button>
-      </div>
-      <div class="tabs" id="settingsTabs"></div>
-      <div class="modal-body" id="settingsModalBody"></div>
-    </div>
-  </div>
-
-  <!-- Модалка: Diff -->
-  <div class="modal" id="diffModal">
-    <div class="modal-content">
-      <div class="modal-header">
-        <span>Сравнение изменений</span>
-        <button class="btn-icon" data-close-modal data-icon="x"></button>
-      </div>
-      <div class="modal-body">
-        <div id="diffBody" class="diff-container"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- Попап действий с чатом -->
-  <div class="chat-popup" id="chatPopup">
-    <button data-action="rename">✎ Переименовать</button>
-    <button data-action="export">📄 Экспорт в .txt</button>
-    <button data-action="files">📁 Файлы проекта</button>
-    <button data-action="delete" class="danger">🗑 Удалить</button>
-  </div>
-
-  <div class="toast-host" id="toastHost"></div>
-
-  <script>
-    (function () {
-      function banner(text) {
-        var d = document.getElementById('bootError');
-        if (!d) {
-          d = document.createElement('div');
-          d.id = 'bootError';
-          d.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;z-index:9999;background:#7f1d1d;color:#fff;padding:12px 14px;border-radius:10px;font:13px/1.45 system-ui,sans-serif;box-shadow:0 8px 30px rgba(0,0,0,.5);white-space:pre-wrap;';
-          document.body.appendChild(d);
-        }
-        d.textContent = text;
-      }
-      window.addEventListener('error', function (e) {
-        var loc = e.filename ? ' [' + e.filename.split('/').slice(-2).join('/') + ':' + e.lineno + ']' : '';
-        banner('Ошибка запуска: ' + (e.message || 'сбой скрипта') + loc);
-      });
-      window.addEventListener('unhandledrejection', function (e) {
-        var msg = (e.reason && (e.reason.stack || e.reason.message)) || String(e.reason);
-        banner('Ошибка загрузки модуля:\n' + msg);
-      });
-      setTimeout(function () {
-        if (window.__prismReady) return;
-        if (!document.getElementById('bootError')) {
-          banner('Приложение не запустилось (таймаут). Проверьте в репозитории наличие файла core/capabilities.js и откройте консоль (F12).');
-        }
-      }, 3000);
-    })();
-  </script>
-
-  <script type="module" src="./js/app.js"></script>
-</body>
+    <script type="module" src="./js/app.js"></script>
+  </body>
 </html>
-
