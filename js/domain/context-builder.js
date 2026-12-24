@@ -1,206 +1,65 @@
 /**
- * @fileoverview Конвейер сборки контекста с квотами токенов, фильтрацией по шинам,
- * матрицей совместимости Vision и данными для Context X-Ray (ТЗ 6, 8, 9).
+ * @fileoverview Компилятор многослойных системных инструкций (Prompt Rack — ТЗ 6)
+ * с поддержкой системных и пользовательских переменных ({{user_input}}, {{last_agent_output}}, {{room_topic}}, {{date}}).
  * Чистый слой Domain — не зависит от DOM.
- * @module domain/context-builder
+ * @module domain/prompt-compiler
  */
 
-import { BUS_TYPE, USER_ID } from '../core/types.js';
-import { compileAgentSystemPrompt, estimateTokenCount } from './prompt-compiler.js';
+const DOUBLE_NL = String.fromCharCode(10) + String.fromCharCode(10);
 
-const NL = String.fromCharCode(10);
-const DOUBLE_NL = NL + NL;
-
-export function buildContextPackage(options) {
-  const {
-    agent,
-    workspace,
-    userInput = '',
-    lastAgentOutput = '',
-    studioMode = 'pro',
-    disabledLayerIds = []
-  } = options;
-
-  const disabledSet = new Set(disabledLayerIds);
-  const totalBudget = Number(workspace?.limits?.contextBudgetTokens ?? 8192);
-  let usedTokens = 0;
-  const xrayLayers = [];
-
-  const compiledSystem = compileAgentSystemPrompt({
-    agent,
-    workspace,
-    userInput,
-    lastAgentOutput,
-    mode: studioMode
+export function interpolateVariables(template, variables = {}) {
+  return String(template ?? '').replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (full, key) => {
+    if (Object.prototype.hasOwnProperty.call(variables, key) && variables[key] !== undefined && variables[key] !== null) {
+      return String(variables[key]);
+    }
+    return full;
   });
-
-  const systemSections = [];
-  const systemItems = [];
-
-  if (!disabledSet.has('layer:system') && compiledSystem) {
-    const sysTok = estimateTokenCount(compiledSystem);
-    systemSections.push(compiledSystem);
-    usedTokens += sysTok;
-    systemItems.push({
-      id: 'compiled-system',
-      title: 'Системная инструкция',
-      text: compiledSystem,
-      tokens: sysTok
-    });
-  }
-
-  xrayLayers.push({
-    id: 'system',
-    label: 'Системный стек',
-    tokens: systemItems.reduce((s, i) => s + i.tokens, 0),
-    items: systemItems
-  });
-
-  const memoryEntries = Object.entries(workspace?.memoryBank || {});
-  const memoryItems = [];
-  if (!disabledSet.has('layer:memory') && memoryEntries.length > 0) {
-    const memLines = memoryEntries.map(([k, v]) => `- ${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`);
-    const memBlock = ['[Memory Bank]', ...memLines].join(NL);
-    const memTok = estimateTokenCount(memBlock);
-    systemSections.push(memBlock);
-    usedTokens += memTok;
-    for (const [k, v] of memoryEntries) {
-      memoryItems.push([k, v]);
-    }
-  }
-
-  xrayLayers.push({
-    id: 'memory',
-    label: 'Память (Memory Bank)',
-    tokens: memoryItems.reduce((s, [k, v]) => s + estimateTokenCount(`${k}: ${v}`), 0),
-    items: memoryItems
-  });
-
-  const pins = Array.isArray(workspace?.ttlPins) ? workspace.ttlPins : [];
-  const pinItems = [];
-  if (!disabledSet.has('layer:pins') && pins.length > 0) {
-    const pinTexts = [];
-    for (const pin of pins) {
-      const pText = String(pin.text || '').trim();
-      if (!pText) continue;
-      pinTexts.push(pText);
-      pinItems.push({
-        id: pin.id || `pin-${pinItems.length}`,
-        text: pText,
-        remainingSteps: Number(pin.remainingSteps ?? 1),
-        tokens: estimateTokenCount(pText)
-      });
-    }
-    if (pinTexts.length > 0) {
-      const pinBlock = ['[Pinned Context]', ...pinTexts].join(NL);
-      const pinTok = estimateTokenCount(pinBlock);
-      systemSections.push(pinBlock);
-      usedTokens += pinTok;
-    }
-  }
-
-  xrayLayers.push({
-    id: 'pins',
-    label: 'Smart / TTL Pins',
-    tokens: pinItems.reduce((s, p) => s + p.tokens, 0),
-    items: pinItems
-  });
-
-  const rawMessages = Array.isArray(workspace?.messages) ? workspace.messages : [];
-  const visibilityMode = agent?.historyVisibility?.mode || 'all';
-  const allowedSenders = new Set(agent?.historyVisibility?.allowedSenderIds || []);
-  const supportsVision = Boolean(
-    agent?.capabilities?.vision ?? /vision|gpt-4o|gemini|claude-3|claude-4|vl/i.test(agent?.modelId || '')
-  );
-
-  let filteredMessages = rawMessages.filter((msg) => {
-    if (!msg) return false;
-    if (
-      msg.bus === BUS_TYPE.DIRECT &&
-      msg.senderId !== USER_ID &&
-      msg.senderId !== agent.id &&
-      msg.targetAgentId !== agent.id
-    ) {
-      return false;
-    }
-    if (visibilityMode === 'selected') {
-      return msg.senderId === USER_ID || msg.senderId === agent.id || allowedSenders.has(msg.senderId);
-    }
-    return true;
-  });
-
-  if (visibilityMode === 'last_step' && filteredMessages.length > 1) {
-    filteredMessages = filteredMessages.slice(-1);
-  }
-
-  const remainingBudget = Math.max(256, totalBudget - usedTokens);
-  const selectedMessages = [];
-  const historyItems = [];
-  let historyTokens = 0;
-
-  if (!disabledSet.has('layer:history')) {
-    for (let i = filteredMessages.length - 1; i >= 0; i -= 1) {
-      const m = filteredMessages[i];
-      let msgText = String(m.text ?? m.content ?? '');
-
-      if (Array.isArray(m.attachments) && m.attachments.length > 0) {
-        const attNotes = [];
-        for (const att of m.attachments) {
-          const isImage = String(att.mimeType || '').startsWith('image/');
-          if (isImage && !supportsVision) {
-            attNotes.push(
-              `[Изображение "${att.name || 'image'}" заменено текстовой заглушкой: выбранная модель не поддерживает Vision]`
-            );
-          } else if (att.textContent) {
-            attNotes.push(`[Вложение: ${att.name}]` + NL + att.textContent);
-          } else {
-            attNotes.push(`[Файл: ${att.name} (${att.mimeType || 'binary'})]`);
-          }
-        }
-        if (attNotes.length > 0) {
-          msgText = [msgText, ...attNotes].filter(Boolean).join(NL);
-        }
-      }
-
-      const tok = estimateTokenCount(msgText);
-      if (historyTokens + tok > remainingBudget && selectedMessages.length > 0) {
-        break;
-      }
-
-      historyTokens += tok;
-      selectedMessages.unshift({
-        role: m.senderId === agent.id ? 'assistant' : 'user',
-        content: msgText,
-        text: msgText,
-        senderId: m.senderId,
-        senderName: m.senderName
-      });
-
-      historyItems.unshift({
-        id: m.id,
-        senderId: m.senderId,
-        tokens: tok
-      });
-    }
-  }
-
-  usedTokens += historyTokens;
-  xrayLayers.push({
-    id: 'history',
-    label: 'Окно диалога',
-    tokens: historyTokens,
-    items: historyItems
-  });
-
-  return {
-    systemPrompt: systemSections.join(DOUBLE_NL),
-    messages: selectedMessages,
-    xray: {
-      totalBudget,
-      usedTokens,
-      layers: xrayLayers
-    }
-  };
 }
 
-export const buildAgentContext = buildContextPackage;
+export function estimateTokenCount(text) {
+  const str = String(text ?? '');
+  if (!str) return 0;
+  return Math.ceil(str.length / 3.4);
+}
+
+export function compileAgentSystemPrompt(options) {
+  const {
+    agent,
+    workspace = {},
+    userInput = '',
+    lastAgentOutput = '',
+    mode = 'pro'
+  } = options || {};
+
+  if (!agent) return '';
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const vars = {
+    ...(workspace.variables || {}),
+    user_input: userInput,
+    last_agent_output: lastAgentOutput,
+    room_topic: workspace.topic || workspace.name || '',
+    date: todayIso
+  };
+
+  if (mode === 'simple') {
+    return interpolateVariables(agent.systemPrompt || '', vars).trim();
+  }
+
+  const layers = Array.isArray(agent.promptLayers) ? agent.promptLayers : [];
+  if (layers.length === 0) {
+    return interpolateVariables(agent.systemPrompt || '', vars).trim();
+  }
+
+  const compiledBlocks = [];
+  for (const layer of layers) {
+    if (!layer || layer.enabled === false) continue;
+    const rawContent = String(layer.content || '').trim();
+    if (!rawContent) continue;
+    compiledBlocks.push(interpolateVariables(rawContent, vars));
+  }
+
+  return compiledBlocks.join(DOUBLE_NL).trim();
+}
+
+export const compilePromptLayers = compileAgentSystemPrompt;
