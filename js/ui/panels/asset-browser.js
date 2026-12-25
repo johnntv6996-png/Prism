@@ -1,105 +1,79 @@
 /**
- * @fileoverview Единый пул ассетов комнаты (Asset Browser / Media Pool — ТЗ 9)
- * и безопасный предпросмотр сгенерированных артефактов строго в <iframe sandbox="allow-scripts"> (ТЗ 11).
+ * @fileoverview Пул ассетов комнаты (Asset Browser / Media Pool) с SHA-256 и безопасным iframe-превью (ТЗ 9, 11).
  * @module ui/panels/asset-browser
  */
 
-import { createSandboxedPreviewIframe, escapeHtml } from '../../security/sanitizer.js';
+import { escapeHtml, createSandboxedPreviewIframe } from '../../security/sanitizer.js';
 
-export const AssetBrowserPanel = {
-  id: 'panel.assets',
-  name: 'Пул ассетов и Артефакты',
-  kind: 'panel',
-  mode: 'pro',
-  icon: 'AS',
-  coreApiVersion: '1.0',
+export function mountAssetBrowserPanel({ container, store, assetPool, signal }) {
+  if (!container) return () => {};
 
-  mount(container, ctx, signal) {
-    const { store, assetPool } = ctx;
+  const render = () => {
+    const ws = store.get('workspace');
+    const assets = ws?.assets || [];
 
-    const render = () => {
-      const assets = store.get('workspace.assets') || [];
-
-      container.innerHTML = `
-        <div class="panel-section" style="display:flex;flex-direction:column;gap:8px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;">
-            <strong>Пул ассетов комнаты (${assets.length})</strong>
-            <label class="btn-primary" style="cursor:pointer;">
-              + Загрузить
-              <input type="file" id="ab-upload-input" multiple hidden />
-            </label>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:6px;">
-            ${
-              assets.length > 0
-                ? assets
-                    .map(
-                      (a) => `
-                  <div class="rack-layer" style="display:flex;justify-content:space-between;align-items:center;">
-                    <div style="font-size:12px;">
-                      <strong>${escapeHtml(a.name)}</strong>
-                      <div style="font-size:11px;color:var(--text-secondary);">SHA-256: <code>${escapeHtml(
-                        String(a.sha256 || '').slice(0, 12)
-                      )}...</code> · ${Math.ceil((a.size || 0) / 1024)} КБ</div>
-                    </div>
-                    <button type="button" class="btn-secondary" data-ab-preview="${escapeHtml(a.sha256)}">Превью</button>
-                  </div>
-                `
-                    )
-                    .join('')
-                : '<div style="font-size:12px;color:var(--text-muted);">Файлы комнаты хранятся здесь с дедупликацией по SHA-256.</div>'
-            }
-          </div>
+    container.innerHTML = `
+      <div class="panel-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h4 style="margin:0;">Пул файлов комнаты (${assets.length})</h4>
+          <button type="button" class="btn-secondary" id="ab-vacuum" style="height:24px;padding:0 8px;">Vacuum</button>
         </div>
-        <div class="panel-section" id="ab-preview-box" hidden>
-          <strong>Песочница предпросмотра (sandbox="allow-scripts")</strong>
-          <div id="ab-preview-frame-host" style="height:240px;margin-top:8px;border:1px solid var(--border-subtle);border-radius:var(--radius-sm);overflow:hidden;"></div>
+        ${assets.length === 0 ? '<div style="font-size:12px;color:var(--text-muted);">Файлы ещё не загружены.</div>' : ''}
+        <div>
+          ${assets
+            .map(
+              (a, idx) => `
+              <div class="rack-layer" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+                <div>
+                  <strong>${escapeHtml(a.name)}</strong><br/>
+                  <span style="color:var(--text-muted);">${escapeHtml(a.mimeType)} · SHA: ${escapeHtml(String(a.sha256 || '').slice(0, 10))}</span>
+                </div>
+                <button type="button" class="btn-icon" data-preview-idx="${idx}" style="height:24px;padding:0 8px;">Превью</button>
+              </div>
+            `
+            )
+            .join('')}
         </div>
-      `;
+      </div>
+      <div class="panel-section" id="ab-preview-slot"></div>
+    `;
 
-      container.querySelector('#ab-upload-input')?.addEventListener('change', async (e) => {
-        const files = Array.from(e.target.files || []);
-        if (!assetPool || files.length === 0) return;
+    container.querySelector('#ab-vacuum')?.addEventListener('click', async () => {
+      if (!assetPool) return;
+      const activeHashes = new Set(assets.map((a) => a.sha256));
+      await assetPool.vacuum(activeHashes);
+      render();
+    });
 
-        const current = [...(store.get('workspace.assets') || [])];
-        for (const file of files) {
-          const buf = await file.arrayBuffer();
-          const meta = await assetPool.storeAsset({
-            name: file.name,
-            mimeType: file.type || 'application/octet-stream',
-            data: buf,
-            kind: file.type.startsWith('image/') ? 'image' : 'document'
-          });
-          if (!current.some((x) => x.sha256 === meta.sha256)) {
-            current.push(meta);
-          }
+    container.querySelectorAll('[data-preview-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const asset = assets[Number(btn.dataset.previewIdx)];
+        const slot = container.querySelector('#ab-preview-slot');
+        if (!asset || !slot) return;
+        slot.innerHTML = '';
+        const text = asset.textContent || asset.textExtract || '';
+        if (/html|svg/i.test(asset.mimeType || asset.name)) {
+          const iframe = createSandboxedPreviewIframe(text);
+          slot.appendChild(iframe);
+        } else {
+          const pre = document.createElement('pre');
+          pre.style.cssText = 'font-size:11px;white-space:pre-wrap;background:var(--bg-canvas);padding:8px;border-radius:4px;';
+          pre.textContent = text || '[Бинарный файл]';
+          slot.appendChild(pre);
         }
-        store.set('workspace.assets', current);
       });
+    });
+  };
 
-      container.querySelectorAll('[data-ab-preview]').forEach((btn) => {
-        btn.addEventListener('click', async () => {
-          const sha = btn.getAttribute('data-ab-preview');
-          if (!assetPool || !sha) return;
-          const record = await assetPool.getAssetBlob(sha);
-          const box = container.querySelector('#ab-preview-box');
-          const host = container.querySelector('#ab-preview-frame-host');
-          if (!record || !box || !host) return;
+  render();
+  const unsub = store.watch('workspace', render);
+  const cleanup = () => unsub();
+  signal?.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
 
-          box.hidden = false;
-          host.innerHTML = '';
-          const textContent =
-            typeof record.data === 'string'
-              ? record.data
-              : new TextDecoder().decode(record.data);
-
-          const iframe = createSandboxedPreviewIframe(document, textContent);
-          host.appendChild(iframe);
-        });
-      });
-    };
-
-    store.watch('workspace.assets', render, { signal });
-    render();
-  }
-};
+export class AssetBrowserPanel {
+  constructor(ctx) { this._ctx = ctx; }
+  mount(container) { this._unmount = mountAssetBrowserPanel({ ...this._ctx, container }); return this._unmount; }
+  unmount() { this._unmount?.(); }
+}

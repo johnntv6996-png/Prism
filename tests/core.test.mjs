@@ -1,115 +1,101 @@
-/**
- * @fileoverview Unit & Contract тесты микроядра PRISM (Этап P0 — ТЗ 13, 15).
- * Запуск: `node --test tests/core.test.mjs`
- */
-
-import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CommandRegistry } from '../js/core/command-registry.js';
+import assert from 'node:assert/strict';
+import { CORE_API_VERSION } from '../js/core/types.js';
 import { TypedEventBus } from '../js/core/event-bus.js';
-import { ModuleRegistry } from '../js/core/module-registry.js';
 import { StateStore } from '../js/core/state-store.js';
+import { CommandRegistry } from '../js/core/command-registry.js';
+import { ModuleRegistry } from '../js/core/module-registry.js';
 
-test('EventBus: подписка, отписка по AbortSignal и изоляция ошибок обработчиков', () => {
+test('TypedEventBus: подписка, изоляция ошибок и AbortSignal', () => {
   const bus = new TypedEventBus();
   const ac = new AbortController();
-  const received = [];
+  let received = 0;
 
-  bus.on('test:event', () => {
-    throw new Error('Сбой первого слушателя');
+  bus.on('ping', () => {
+    throw new Error('Ошибка слушателя не должна ломать шину');
   });
-  bus.on(
-    'test:event',
-    (payload) => {
-      received.push(payload.value);
-    },
-    { signal: ac.signal }
-  );
+  bus.on('ping', (p) => {
+    received += p.val;
+  }, { signal: ac.signal });
 
-  bus.emit('test:event', { value: 42 });
-  assert.deepEqual(received, [42]);
+  bus.emit('ping', { val: 10 });
+  assert.equal(received, 10);
 
   ac.abort();
-  bus.emit('test:event', { value: 99 });
-  assert.deepEqual(received, [42]);
+  bus.emit('ping', { val: 5 });
+  assert.equal(received, 10);
 });
 
-test('StateStore: точечная подписка watch и глубокие снимки snapshot/restore', () => {
-  const store = new StateStore({
-    studio: { mode: 'simple', theme: 'dark-studio' },
-    workspace: { name: 'Комната 1', messages: [] }
-  });
+test('StateStore: set/get по пути, watch, snapshot и restore', () => {
+  const bus = new TypedEventBus();
+  const store = new StateStore(bus, { studio: { mode: 'simple' }, count: 0 });
+  let watched = 0;
+  store.watch('studio', () => { watched += 1; });
 
-  let modeChanges = 0;
-  store.watch('studio.mode', () => {
-    modeChanges += 1;
-  });
+  store.set('studio.mode', 'pro');
+  assert.equal(store.get('studio.mode'), 'pro');
+  assert.equal(watched, 1);
 
   const snap = store.snapshot();
-  store.set('studio.mode', 'pro');
-  store.set('workspace.name', 'Новое имя');
-
-  assert.equal(modeChanges, 1);
-  assert.equal(store.get('studio.mode'), 'pro');
-
+  store.set('studio.mode', 'simple');
   store.restore(snap);
-  assert.equal(store.get('studio.mode'), 'simple');
-  assert.equal(store.get('workspace.name'), 'Комната 1');
+  assert.equal(store.get('studio.mode'), 'pro');
 });
 
-test('CommandRegistry: выполнение команд и Undo/Redo (Ctrl+Z / Ctrl+Y)', async () => {
+test('CommandRegistry: синхронный и асинхронный Undo/Redo', async () => {
   const bus = new TypedEventBus();
   const commands = new CommandRegistry(bus);
-  let counter = 10;
+  let mode = 'simple';
 
   commands.register({
-    id: 'counter.add',
-    title: 'Прибавить 5',
-    execute: () => {
-      counter += 5;
-      return counter;
+    id: 'toggle',
+    title: 'Toggle',
+    execute: async () => {
+      const prev = mode;
+      mode = mode === 'simple' ? 'pro' : 'simple';
+      return prev;
     },
-    undo: () => {
-      counter -= 5;
+    undo: async (prev) => {
+      mode = prev;
     }
   });
 
-  await commands.execute('counter.add');
-  assert.equal(counter, 15);
-  assert.equal(commands.canUndo, true);
-
+  await commands.execute('toggle');
+  assert.equal(mode, 'pro');
   await commands.undo();
-  assert.equal(counter, 10);
-  assert.equal(commands.canRedo, true);
-
+  assert.equal(mode, 'simple');
   await commands.redo();
-  assert.equal(counter, 15);
+  assert.equal(mode, 'pro');
 });
 
-test('ModuleRegistry: проверка контракта registerModule и несовместимости Core API', () => {
+test('ModuleRegistry: проверка версии Core API и статус ошибки при сбое', () => {
   const bus = new TypedEventBus();
-  const store = new StateStore({});
+  const store = new StateStore(bus, {});
   const commands = new CommandRegistry(bus);
   const registry = new ModuleRegistry({ bus, store, commands });
 
   assert.throws(() => {
     registry.registerModule({
-      id: 'bad.module',
-      name: 'Старый плагин',
+      id: 'bad-ver',
+      name: 'Bad',
       kind: 'panel',
       coreApiVersion: '9.9',
       mount: () => {}
     });
-  }, /Несовместимая версия Core API/);
-
-  const entry = registry.registerModule({
-    id: 'good.panel',
-    name: 'Валидная панель',
-    kind: 'panel',
-    coreApiVersion: '1.0',
-    mount: () => {}
   });
 
-  assert.equal(entry.id, 'good.panel');
-  assert.equal(registry.getModulesByKind('panel').length, 1);
+  registry.registerModule({
+    id: 'broken-panel',
+    name: 'Broken',
+    kind: 'panel',
+    coreApiVersion: CORE_API_VERSION,
+    mount: () => {
+      throw new Error('Сбой монтирования');
+    }
+  });
+
+  registry.mountModule('broken-panel', null);
+  const list = registry.getModulesByKind('panel');
+  assert.equal(list.length, 1);
+  assert.equal(list[0].status, 'error');
 });

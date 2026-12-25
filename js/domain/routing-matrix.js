@@ -30,16 +30,14 @@ export function resolveNextTargets(context) {
   const triggers = [];
   const seenAgentIds = new Set();
 
-  const addTarget = (agentId, ruleId, reason, targetBus = BUS_TYPE.PUBLIC, stopAfterFirst = false) => {
-    if (!activeAgents.has(agentId)) return false;
-    if (agentId === senderId) return false;
-    if (seenAgentIds.has(agentId)) return false;
+  const addTarget = (agentId, ruleId, reason, targetBus = BUS_TYPE.PUBLIC) => {
+    if (!activeAgents.has(agentId)) return;
+    if (agentId === senderId) return;
+    if (seenAgentIds.has(agentId)) return;
     seenAgentIds.add(agentId);
     triggers.push({ agentId, ruleId, reason, targetBus });
-    return stopAfterFirst;
   };
 
-  // 1. Ручной триггер (ТЗ 6)
   if (manualTriggerRuleId) {
     const rule = sortedRules.find((r) => r.id === manualTriggerRuleId);
     if (rule) {
@@ -50,14 +48,13 @@ export function resolveNextTargets(context) {
     }
   }
 
-  // 2. Явное обращение ко всем (@all)
-  if (/(^|\s)@all\b/i.test(text)) {
+  const hasAllRule = sortedRules.some((r) => r.conditionType === 'all');
+  if (!hasAllRule && new RegExp('(?:^|\\s)@all\\b', 'i').test(text)) {
     for (const agent of agents) {
       addTarget(agent.id, 'builtin-all', 'Обращение ко всем (@all)', BUS_TYPE.PUBLIC);
     }
   }
 
-  // 3. Явные упоминания агентов (@id)
   const mentionMatches = text.matchAll(/(?:^|\s)@([a-zA-Z0-9_-]+)/g);
   for (const match of mentionMatches) {
     const mentionedId = match[1];
@@ -66,7 +63,6 @@ export function resolveNextTargets(context) {
     }
   }
 
-  // 4. Декларативная таблица правил (сверху вниз; первое сработавшее правило с флагом stopProcessing или по умолчанию)
   for (const rule of sortedRules) {
     if (rule.conditionType === 'manual') continue;
     const matched = evaluateRuleCondition(rule, {
@@ -92,7 +88,6 @@ export function resolveNextTargets(context) {
     }
   }
 
-  // 5. Fallback для пользователя без упоминаний и совпавших правил -> первый агент
   if (isUserSender && triggers.length === 0 && agents.length > 0) {
     addTarget(agents[0].id, 'builtin-default', 'Сообщение пользователя первому агенту', BUS_TYPE.PUBLIC);
   }
@@ -115,7 +110,8 @@ function evaluateRuleCondition(rule, ctx) {
     }
 
     case 'all': {
-      return /(?:^|\s)@all/i.test(text)
+      const allRe = new RegExp('(?:^|\\s)@all\\b', 'i');
+      return allRe.test(text)
         ? { ok: true, reason: `Правило «${rule.name}»: обращение @all` }
         : { ok: false };
     }
@@ -129,9 +125,7 @@ function evaluateRuleCondition(rule, ctx) {
           ? { ok: true, reason: `Правило «${rule.name}»: совпадение с /${pattern}/` }
           : { ok: false };
       } catch {
-        return text.toLowerCase().includes(pattern.toLowerCase())
-          ? { ok: true, reason: `Правило «${rule.name}»: ключевое слово "${pattern}"` }
-          : { ok: false };
+        return { ok: false };
       }
     }
 

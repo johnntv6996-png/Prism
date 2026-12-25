@@ -1,6 +1,5 @@
 /**
- * @fileoverview Виртуализированная лента диалога (Windowed Rendering — ТЗ 5, 12, 14)
- * с поддержкой 50 000+ сообщений, санитизацией Markdown и кнопками Rewind / Branch.
+ * @fileoverview Виртуализированная лента диалога (Windowed Rendering — ТЗ 5, 12, 14).
  * @module ui/virtual-feed
  */
 
@@ -29,9 +28,7 @@ export function mountVirtualFeed({ container, store, orchestrator, signal }) {
     () => {
       const distanceFromBottom = viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
       stickToBottom = distanceFromBottom < 48;
-      if (stickToBottom) {
-        scrollBtn.hidden = true;
-      }
+      if (stickToBottom) scrollBtn.hidden = true;
       if (viewport.scrollTop < 120 && visibleStart > 0) {
         const prevHeight = viewport.scrollHeight;
         visibleStart = Math.max(0, visibleStart - 40);
@@ -78,7 +75,7 @@ export function mountVirtualFeed({ container, store, orchestrator, signal }) {
     if (visibleStart > 0) {
       const topNotice = document.createElement('div');
       topNotice.style.cssText = 'text-align:center;font-size:12px;color:var(--text-muted);padding:8px;';
-      topNotice.textContent = `Показаны сообщения ${visibleStart + 1}–${messages.length} из ${messages.length} (прокрутите вверх для истории)`;
+      topNotice.textContent = `Показаны сообщения ${visibleStart + 1}–${messages.length} из ${messages.length}`;
       fragment.appendChild(topNotice);
     }
 
@@ -103,17 +100,13 @@ export function mountVirtualFeed({ container, store, orchestrator, signal }) {
         </span>
         <span style="display:inline-flex;align-items:center;gap:6px;">
           <span>${timeStr}</span>
-          <button type="button" class="btn-icon" data-action="rewind" title="Откат ветки до этого сообщения (Rewind)" style="height:22px;padding:0 6px;">↩ Rewind</button>
-          <button type="button" class="btn-icon" data-action="branch" title="Ответвить новую комнату (Branch)" style="height:22px;padding:0 6px;">⑂ Branch</button>
+          <button type="button" class="btn-icon" data-action="rewind" style="height:22px;padding:0 6px;">↩ Rewind</button>
+          <button type="button" class="btn-icon" data-action="branch" style="height:22px;padding:0 6px;">⑂ Branch</button>
         </span>
       `;
 
-      header.querySelector('[data-action="rewind"]').addEventListener('click', () => {
-        orchestrator.rewindToMessage(msg.id);
-      });
-      header.querySelector('[data-action="branch"]').addEventListener('click', () => {
-        orchestrator.branchFromMessage(msg.id);
-      });
+      header.querySelector('[data-action="rewind"]').addEventListener('click', () => orchestrator.rewindToMessage(msg.id));
+      header.querySelector('[data-action="branch"]').addEventListener('click', () => orchestrator.branchFromMessage(msg.id));
 
       const body = document.createElement('div');
       body.className = 'message-body';
@@ -139,4 +132,10 @@ export function mountVirtualFeed({ container, store, orchestrator, signal }) {
   const cleanup = () => unsub();
   signal?.addEventListener('abort', cleanup, { once: true });
   return cleanup;
+}
+
+export class VirtualFeedComponent {
+  constructor(ctx) { this._ctx = ctx; }
+  mount(container) { this._unmount = mountVirtualFeed({ ...this._ctx, container }); return this._unmount; }
+  unmount() { this._unmount?.(); }
 }

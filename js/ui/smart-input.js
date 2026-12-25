@@ -1,289 +1,172 @@
 /**
- * @fileoverview Умная строка ввода (Smart Input — ТЗ 4, 9, 12).
- * Автодополнение по @ (агенты), / (команды) и # (файлы/сниппеты),
- * вставка скриншотов из буфера обмена (Ctrl+V), кнопка Dry-Run и выбор целевого агента в Simple Mode.
- * @module ui/ui/smart-input
+ * @fileoverview Умная строка ввода с автодополнением (@, /, #), вставкой файлов (Ctrl+V) и Dry-Run (ТЗ 9, 12).
+ * @module ui/smart-input
  */
 
-import { escapeHtml } from '../security/sanitizer.js';
+import { escapeHtml, escapeExternalControlTags } from '../security/sanitizer.js';
+
+export function mountSmartInput({ container, store, orchestrator, assetPool, signal }) {
+  if (!container) return () => {};
+
+  container.innerHTML = `
+    <div class="smart-input-box">
+      <div class="autocomplete-popover" id="si-autocomplete" hidden></div>
+      <div id="si-attachments" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+      <textarea class="smart-textarea" id="si-textarea" rows="2"
+        placeholder="Сообщение... (@агент, @all, #файл, Ctrl+V для вставки скриншота)"></textarea>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;align-items:center;">
+          <label class="btn-secondary" style="cursor:pointer;">
+            📎 Файл
+            <input type="file" id="si-file-input" multiple hidden />
+          </label>
+          <button type="button" class="btn-secondary pro-only" id="si-dry-run" title="Холостой прогон без расхода токенов">Dry-Run</button>
+        </div>
+        <button type="button" class="btn-primary" id="si-send">Отправить ↵</button>
+      </div>
+    </div>
+  `;
+
+  const textarea = container.querySelector('#si-textarea');
+  const acBox = container.querySelector('#si-autocomplete');
+  const attBox = container.querySelector('#si-attachments');
+  const fileInput = container.querySelector('#si-file-input');
+  const btnDryRun = container.querySelector('#si-dry-run');
+  const btnSend = container.querySelector('#si-send');
+
+  let pendingAttachments = [];
+
+  const renderAttachments = () => {
+    attBox.innerHTML = pendingAttachments
+      .map(
+        (att, idx) => `
+        <span class="status-badge">
+          📄 ${escapeHtml(att.name)}
+          <button type="button" data-rm-att="${idx}" style="border:0;background:none;color:inherit;cursor:pointer;">✕</button>
+        </span>
+      `
+      )
+      .join('');
+    attBox.querySelectorAll('[data-rm-att]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        pendingAttachments.splice(Number(btn.dataset.rmAtt), 1);
+        renderAttachments();
+      });
+    });
+  };
+
+  const handleFiles = async (fileList) => {
+    const workspace = store.get('workspace');
+    for (const file of Array.from(fileList || [])) {
+      const isText = file.type.startsWith('text/') || /\.(txt|md|json|js|ts|py|csv|html|css|xml|yml|yaml)$/i.test(file.name);
+      let rawText = null;
+      if (isText) {
+        const content = await file.text();
+        rawText = escapeExternalControlTags(content.slice(0, 16000));
+      }
+      const stored = assetPool
+        ? await assetPool.putAsset({ name: file.name, mimeType: file.type || 'application/octet-stream', data: await file.arrayBuffer(), textContent: rawText })
+        : { sha256: `local-${Date.now()}`, name: file.name, mimeType: file.type || 'text/plain', size: file.size, textContent: rawText };
+
+      const attRecord = {
+        ...stored,
+        textContent: rawText,
+        textExtract: rawText
+      };
+      pendingAttachments.push(attRecord);
+      if (workspace) {
+        workspace.assets = [...(workspace.assets || []), attRecord];
+      }
+    }
+    renderAttachments();
+  };
+
+  fileInput.addEventListener('change', (e) => handleFiles(e.target.files), { signal });
+  textarea.addEventListener(
+    'paste',
+    (e) => {
+      if (e.clipboardData?.files?.length) {
+        handleFiles(e.clipboardData.files);
+      }
+    },
+    { signal }
+  );
+
+  const updateAutocomplete = () => {
+    const val = textarea.value;
+    const cursor = textarea.selectionStart;
+    const before = val.slice(0, cursor);
+    const match = before.match(/(?:^|\s)([@#])([a-zA-Z0-9_-]*)$/);
+    if (!match) {
+      acBox.hidden = true;
+      return;
+    }
+    const trigger = match[1];
+    const query = match[2].toLowerCase();
+    const ws = store.get('workspace') || {};
+    let items = [];
+    if (trigger === '@') {
+      items = [
+        { insert: '@all ', label: '@all — Все агенты комнаты' },
+        ...(ws.agents || []).map((a) => ({ insert: `@${a.id} `, label: `@${a.id} (${a.name})` }))
+      ];
+    } else if (trigger === '#') {
+      items = (ws.assets || []).map((f) => ({ insert: `#${f.name} `, label: `#${f.name}` }));
+    }
+    const filtered = items.filter((it) => it.label.toLowerCase().includes(query));
+    if (filtered.length === 0) {
+      acBox.hidden = true;
+      return;
+    }
+    acBox.innerHTML = filtered
+      .map((it) => `<div class="autocomplete-item" data-insert="${escapeHtml(it.insert)}">${escapeHtml(it.label)}</div>`)
+      .join('');
+    acBox.hidden = false;
+    acBox.querySelectorAll('.autocomplete-item').forEach((row) => {
+      row.addEventListener('click', () => {
+        const replaced = before.replace(/([@#])[a-zA-Z0-9_-]*$/, row.dataset.insert);
+        textarea.value = replaced + val.slice(cursor);
+        acBox.hidden = true;
+        textarea.focus();
+      });
+    });
+  };
+
+  textarea.addEventListener('input', updateAutocomplete, { signal });
+
+  const submit = async (dryRun = false) => {
+    const text = textarea.value.trim();
+    if (!text && pendingAttachments.length === 0) return;
+    const attachments = [...pendingAttachments];
+    if (!dryRun) {
+      textarea.value = '';
+      pendingAttachments = [];
+      renderAttachments();
+      acBox.hidden = true;
+    }
+    await orchestrator.submitUserMessage({ text, content: text, attachments, dryRun });
+  };
+
+  btnSend.addEventListener('click', () => submit(false), { signal });
+  btnDryRun.addEventListener('click', () => submit(true), { signal });
+  textarea.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        submit(false);
+      }
+    },
+    { signal }
+  );
+
+  const cleanup = () => {};
+  signal?.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
 
 export class SmartInputComponent {
-  /**
-   * @param {{
-   *   store: import('../core/state-store.js').StateStore,
-   *   orchestrator: import('../engine/orchestrator.js').PrismOrchestrator,
-   *   commands: import('../core/command-registry.js').CommandRegistry,
-   *   assetPool?: import('../storage/asset-pool.js').AssetPoolManager
-   * }} deps
-   */
-  constructor(deps) {
-    this._store = deps.store;
-    this._orchestrator = deps.orchestrator;
-    this._commands = deps.commands;
-    this._assetPool = deps.assetPool || null;
-    this._pendingAttachments = [];
-  }
-
-  /**
-   * @param {HTMLElement} container
-   * @param {AbortSignal} signal
-   */
-  mount(container, signal) {
-    container.innerHTML = `
-      <div id="smart-autocomplete" class="panel-section" hidden style="padding:6px 10px;background:var(--bg-surface-2);border-radius:var(--radius-sm);margin-bottom:6px;display:flex;gap:6px;flex-wrap:wrap;"></div>
-      <div id="smart-attachments-bar" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;"></div>
-      <div style="display:flex;gap:8px;align-items:flex-end;">
-        <div style="display:flex;flex-direction:column;gap:4px;">
-          <select id="smart-target-agent" aria-label="Выбор получателя" style="width:140px;font-size:12px;">
-            <option value="@auto">Авто (Маршрутизатор)</option>
-            <option value="@all">@all (Все агенты)</option>
-          </select>
-          <label class="btn-secondary" style="text-align:center;cursor:pointer;font-size:11px;padding:4px 6px;">
-            + Файл
-            <input type="file" id="smart-file-input" multiple hidden />
-          </label>
-        </div>
-
-        <textarea
-          id="smart-prompt-textarea"
-          rows="2"
-          placeholder="Введите сообщение (@агент, /команда, #файл или Ctrl+V для скриншота)..."
-          style="flex:1;resize:vertical;min-height:46px;"
-        ></textarea>
-
-        <div style="display:flex;flex-direction:column;gap:4px;">
-          <button type="button" class="btn-primary" id="smart-send-btn">Отправить</button>
-          <button type="button" class="btn-secondary pro-only" id="smart-dryrun-btn" title="Холостой прогон без траты токенов (ТЗ 4)">Dry-Run</button>
-        </div>
-      </div>
-    `;
-
-    const textarea = container.querySelector('#smart-prompt-textarea');
-    const targetSelect = container.querySelector('#smart-target-agent');
-    const autocompleteBox = container.querySelector('#smart-autocomplete');
-    const attachmentsBar = container.querySelector('#smart-attachments-bar');
-    const fileInput = container.querySelector('#smart-file-input');
-
-    const syncAgentSelect = () => {
-      const agents = this._store.get('workspace.agents') || [];
-      const currentVal = targetSelect.value;
-      targetSelect.innerHTML = `
-        <option value="@auto">Авто (Маршрутизатор)</option>
-        <option value="@all">@all (Все агенты)</option>
-        ${agents
-          .map((a) => `<option value="@${escapeHtml(a.id)}">@${escapeHtml(a.id)} (${escapeHtml(a.name)})</option>`)
-          .join('')}
-      `;
-      if ([...targetSelect.options].some((o) => o.value === currentVal)) {
-        targetSelect.value = currentVal;
-      }
-    };
-
-    const renderAttachments = () => {
-      attachmentsBar.innerHTML = this._pendingAttachments
-        .map(
-          (att, idx) => `
-          <span class="status-badge">
-            <span>${escapeHtml(att.name)}</span>
-            <button type="button" class="btn-icon" data-remove-att="${idx}" style="padding:0 4px;">✕</button>
-          </span>
-        `
-        )
-        .join('');
-    };
-
-    const handleFiles = async (files) => {
-      for (const file of files) {
-        const buffer = await file.arrayBuffer();
-        let meta = {
-          name: file.name,
-          mimeType: file.type || 'application/octet-stream',
-          size: file.size,
-          kind: file.type.startsWith('image/') ? 'image' : 'document',
-          textExtract: ''
-        };
-        if (file.type.startsWith('text/') || /\.(md|txt|json|csv|js|ts|py|html|css)$/i.test(file.name)) {
-          meta.textExtract = new TextDecoder().decode(buffer).slice(0, 12000);
-        }
-        if (this._assetPool) {
-          const stored = await this._assetPool.storeAsset({
-            name: meta.name,
-            mimeType: meta.mimeType,
-            data: buffer,
-            kind: meta.kind,
-            textExtract: meta.textExtract
-          });
-          meta = { ...meta, ...stored };
-          const currentAssets = this._store.get('workspace.assets') || [];
-          if (!currentAssets.some((a) => a.sha256 === stored.sha256)) {
-            this._store.set('workspace.assets', [...currentAssets, stored]);
-          }
-        }
-        this._pendingAttachments.push(meta);
-      }
-      renderAttachments();
-    };
-
-    const submit = async (dryRun = false) => {
-      let text = textarea.value.trim();
-      if (!text && this._pendingAttachments.length === 0) return;
-
-      if (text.startsWith('/')) {
-        const cmdId = text.slice(1).split(/\s+/)[0];
-        const found = this._commands.list().find((c) => c.id.endsWith(cmdId));
-        if (found) {
-          textarea.value = '';
-          await this._commands.execute(found.id);
-          return;
-        }
-      }
-
-      const prefix = targetSelect.value;
-      if (prefix !== '@auto' && !text.includes(prefix)) {
-        text = `${prefix} ${text}`.trim();
-      }
-
-      const attachments = [...this._pendingAttachments];
-      this._pendingAttachments = [];
-      textarea.value = '';
-      autocompleteBox.hidden = true;
-      renderAttachments();
-
-      await this._orchestrator.submitUserMessage({
-        content: text,
-        attachments,
-        dryRun
-      });
-    };
-
-    textarea.addEventListener(
-      'input',
-      () => {
-        const val = textarea.value;
-        const lastToken = val.split(/\s/).pop() || '';
-        if (lastToken.startsWith('@')) {
-          const q = lastToken.slice(1).toLowerCase();
-          const agents = (this._store.get('workspace.agents') || []).filter(
-            (a) => a.id.toLowerCase().includes(q) || a.name.toLowerCase().includes(q)
-          );
-          if (agents.length > 0) {
-            autocompleteBox.hidden = false;
-            autocompleteBox.innerHTML = agents
-              .map(
-                (a) =>
-                  `<button type="button" class="btn-secondary" data-insert="@${escapeHtml(a.id)} ">@${escapeHtml(a.id)}</button>`
-              )
-              .join('');
-            return;
-          }
-        } else if (lastToken.startsWith('/')) {
-          const q = lastToken.slice(1).toLowerCase();
-          const cmds = this._commands.list().filter((c) => c.id.toLowerCase().includes(q));
-          if (cmds.length > 0) {
-            autocompleteBox.hidden = false;
-            autocompleteBox.innerHTML = cmds
-              .slice(0, 6)
-              .map(
-                (c) =>
-                  `<button type="button" class="btn-secondary" data-exec="${escapeHtml(c.id)}">/${escapeHtml(c.title)}</button>`
-              )
-              .join('');
-            return;
-          }
-        } else if (lastToken.startsWith('#')) {
-          const assets = this._store.get('workspace.assets') || [];
-          if (assets.length > 0) {
-            autocompleteBox.hidden = false;
-            autocompleteBox.innerHTML = assets
-              .map(
-                (f) =>
-                  `<button type="button" class="btn-secondary" data-insert="#${escapeHtml(f.name)} ">#${escapeHtml(f.name)}</button>`
-              )
-              .join('');
-            return;
-          }
-        }
-        autocompleteBox.hidden = true;
-      },
-      { signal }
-    );
-
-    textarea.addEventListener(
-      'keydown',
-      (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
-          e.preventDefault();
-          submit(false);
-        }
-      },
-      { signal }
-    );
-
-    textarea.addEventListener(
-      'paste',
-      async (e) => {
-        const items = e.clipboardData?.items || [];
-        const files = [];
-        for (const item of items) {
-          if (item.kind === 'file') {
-            const f = item.getAsFile();
-            if (f) files.push(f);
-          }
-        }
-        if (files.length > 0) {
-          await handleFiles(files);
-        }
-      },
-      { signal }
-    );
-
-    autocompleteBox.addEventListener(
-      'click',
-      async (e) => {
-        const ins = e.target.closest('[data-insert]')?.getAttribute('data-insert');
-        const exec = e.target.closest('[data-exec]')?.getAttribute('data-exec');
-        if (ins) {
-          const parts = textarea.value.split(/\s/);
-          parts[parts.length - 1] = ins;
-          textarea.value = parts.join(' ');
-          autocompleteBox.hidden = true;
-          textarea.focus();
-        } else if (exec) {
-          textarea.value = '';
-          autocompleteBox.hidden = true;
-          await this._commands.execute(exec);
-        }
-      },
-      { signal }
-    );
-
-    attachmentsBar.addEventListener(
-      'click',
-      (e) => {
-        const idx = e.target.closest('[data-remove-att]')?.getAttribute('data-remove-att');
-        if (idx !== null && idx !== undefined) {
-          this._pendingAttachments.splice(Number(idx), 1);
-          renderAttachments();
-        }
-      },
-      { signal }
-    );
-
-    fileInput.addEventListener(
-      'change',
-      async () => {
-        if (fileInput.files?.length) {
-          await handleFiles(Array.from(fileInput.files));
-          fileInput.value = '';
-        }
-      },
-      { signal }
-    );
-
-    container.querySelector('#smart-send-btn')?.addEventListener('click', () => submit(false), { signal });
-    container.querySelector('#smart-dryrun-btn')?.addEventListener('click', () => submit(true), { signal });
-
-    this._store.watch('workspace.agents', syncAgentSelect, { signal });
-    syncAgentSelect();
-  }
+  constructor(ctx) { this._ctx = ctx; }
+  mount(container) { this._unmount = mountSmartInput({ ...this._ctx, container }); return this._unmount; }
+  unmount() { this._unmount?.(); }
 }

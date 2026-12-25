@@ -34,7 +34,7 @@ export function mountTransportBar({ container, store, orchestrator, commands, si
 
     <div class="transport-group">
       <span id="tb-steps" style="font-family:var(--font-mono);font-size:12px;">Шаг: 0</span>
-      <span id="tb-usage" style="font-family:var(--font-mono);font-size:12px;" title="Токены (реальные / оценочные) и стоимость">0 tok · $0.000</span>
+      <span id="tb-usage" style="font-family:var(--font-mono);font-size:12px;" title="Токены и стоимость">0 tok · $0.0000</span>
       <button type="button" class="btn-secondary" id="tb-mode-toggle" title="Переключить Simple / Pro (F10)">Simple</button>
       <button type="button" class="btn-icon" id="tb-palette" title="Command Palette (Ctrl+K)">⌘K</button>
     </div>
@@ -104,4 +104,10 @@ export function mountTransportBar({ container, store, orchestrator, commands, si
   };
   signal?.addEventListener('abort', cleanup, { once: true });
   return cleanup;
+}
+
+export class TransportBarComponent {
+  constructor(ctx) { this._ctx = ctx; }
+  mount(container) { this._unmount = mountTransportBar({ ...this._ctx, container }); return this._unmount; }
+  unmount() { this._unmount?.(); }
 }

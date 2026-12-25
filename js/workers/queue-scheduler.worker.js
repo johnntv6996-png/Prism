@@ -1,34 +1,38 @@
 /**
- * @fileoverview Фоновый Web Worker планировщика таймеров очереди (ТЗ 13, 14, 16).
- * Предотвращает троттлинг таймеров setTimeout/setInterval браузером в неактивных вкладках,
- * чтобы длинные мультиагентные цепочки не зависали в фоне.
+ * @fileoverview Фоновый планировщик таймеров очереди в Web Worker (ТЗ 5, 13, 14).
+ * Защищает мультиагентные цепочки от троттлинга в неактивных вкладках.
  * @module workers/queue-scheduler.worker
  */
 
-const activeTimers = new Map();
+const timers = new Map();
 
 self.onmessage = (event) => {
-  const { type, timerId, delayMs } = event.data || {};
+  const msg = event.data || {};
+  const tid = msg.id ?? msg.timerId;
 
-  if (type === 'schedule') {
-    if (activeTimers.has(timerId)) {
-      clearTimeout(activeTimers.get(timerId));
-    }
+  if (msg.type === 'delay' || msg.type === 'schedule') {
+    const ms = Math.max(0, Number(msg.delayMs) || 0);
     const handle = setTimeout(() => {
-      activeTimers.delete(timerId);
-      self.postMessage({ type: 'fired', timerId, timestamp: Date.now() });
-    }, Math.max(0, Number(delayMs) || 0));
+      timers.delete(tid);
+      self.postMessage({ type: 'fired', id: tid, timerId: tid, timestamp: Date.now() });
+    }, ms);
+    timers.set(tid, handle);
+    return;
+  }
 
-    activeTimers.set(timerId, handle);
-  } else if (type === 'cancel') {
-    if (activeTimers.has(timerId)) {
-      clearTimeout(activeTimers.get(timerId));
-      activeTimers.delete(timerId);
+  if (msg.type === 'cancel' && tid !== undefined) {
+    const handle = timers.get(tid);
+    if (handle) {
+      clearTimeout(handle);
+      timers.delete(tid);
     }
-  } else if (type === 'clearAll') {
-    for (const handle of activeTimers.values()) {
+    return;
+  }
+
+  if (msg.type === 'clearAll') {
+    for (const handle of timers.values()) {
       clearTimeout(handle);
     }
-    activeTimers.clear();
+    timers.clear();
   }
 };

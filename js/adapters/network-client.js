@@ -250,12 +250,13 @@ export class PrismNetworkClient {
   async _consumeSseStream({ response, driver, signal, correlationId, messages, onChunk }) {
     if (!response.body) {
       const json = await response.json();
-      const parsed = driver.parseStreamChunk(json);
-      if (parsed.textDelta) onChunk?.(parsed.textDelta);
+      const parsed = driver.parseStreamChunk(JSON.stringify(json));
+      const delta = parsed.deltaText ?? parsed.textDelta ?? '';
+      if (delta) onChunk?.(delta);
       const pTokens = messages.reduce((s, m) => s + estimateTokenCount(m.content ?? m.text ?? ''), 0);
-      const cTokens = estimateTokenCount(parsed.textDelta || '');
+      const cTokens = estimateTokenCount(delta);
       return {
-        text: parsed.textDelta || '',
+        text: delta,
         usage: parsed.usage || { promptTokens: pTokens, completionTokens: cTokens, inputTokens: pTokens, outputTokens: cTokens },
         isEstimatedUsage: !parsed.usage
       };
@@ -275,9 +276,10 @@ export class PrismNetworkClient {
 
       try {
         const chunk = driver.parseStreamChunk(dataStr);
-        if (chunk.textDelta) {
-          accumulatedText += chunk.textDelta;
-          onChunk?.(chunk.textDelta);
+        const piece = chunk.deltaText ?? chunk.textDelta ?? '';
+        if (piece) {
+          accumulatedText += piece;
+          onChunk?.(piece);
         }
         if (chunk.usage) {
           finalUsage = chunk.usage;

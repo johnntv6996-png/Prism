@@ -1,132 +1,99 @@
 /**
  * @fileoverview Встроенная студия Cloudflare Worker (Worker IDE Panel — ТЗ 7).
- * Генерация JS-скрипта с CORS под GitHub Pages, Rate Limiter, кэшированием, проверкой синтаксиса,
- * копированием в 1 клик и прямым деплоем через Cloudflare API.
  * @module ui/panels/worker-ide
  */
 
 import {
-  deployCloudflareWorkerViaProxy,
   generateCloudflareWorkerScript,
-  validateWorkerJsSyntax
+  validateWorkerScriptSyntax,
+  deployWorkerViaProxy
 } from '../../adapters/worker-generator.js';
-import { escapeHtml } from '../../security/sanitizer.js';
 
-export const WorkerIdePanel = {
-  id: 'panel.workerIde',
-  name: 'Cloudflare Worker IDE',
-  kind: 'panel',
-  mode: 'pro',
-  icon: 'WK',
-  coreApiVersion: '1.0',
+export function mountWorkerIdePanel({ container, signal }) {
+  if (!container) return () => {};
 
-  mount(container, ctx, signal) {
-    const { store } = ctx;
-    let config = {
-      allowedOrigin: typeof location !== 'undefined' ? location.origin : 'https://username.github.io',
-      enableRateLimit: true,
-      maxRequestsPerMinute: 60,
-      enableCache: false,
-      enableRetry: true
-    };
-    let code = generateCloudflareWorkerScript(config);
-    let statusMsg = '';
+  container.innerHTML = `
+    <div class="panel-section">
+      <h4 style="margin:0 0 8px;">Конструктор Cloudflare Worker Proxy</h4>
+      <input type="text" id="wi-origin" value="*" placeholder="Allowed Origin (например, https://user.github.io)" style="margin-bottom:6px;" />
+      <input type="text" id="wi-target" value="https://api.openai.com/v1" placeholder="Default Target Base URL" style="margin-bottom:6px;" />
+      <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin-bottom:8px;">
+        <label><input type="checkbox" id="wi-ratelimit" checked /> Rate Limiter</label>
+        <label><input type="checkbox" id="wi-retry" checked /> Server Retry</label>
+        <label><input type="checkbox" id="wi-cache" /> GET Cache</label>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        <button type="button" class="btn-primary" id="wi-generate">Сгенерировать</button>
+        <button type="button" class="btn-secondary" id="wi-validate">Проверить синтаксис</button>
+        <button type="button" class="btn-secondary" id="wi-copy">Копировать код</button>
+      </div>
+      <textarea class="code-input" id="wi-code" rows="12"></textarea>
+      <div id="wi-status" style="font-size:12px;margin-top:6px;color:var(--text-secondary);"></div>
+    </div>
 
-    const render = () => {
-      const syntax = validateWorkerJsSyntax(code);
+    <div class="panel-section">
+      <h4 style="margin:0 0 6px;">Прямой деплой через активный прокси-воркер</h4>
+      <input type="text" id="wi-acc-id" placeholder="Cloudflare Account ID" style="margin-bottom:6px;" />
+      <input type="password" id="wi-api-token" placeholder="Cloudflare API Token" style="margin-bottom:6px;" />
+      <input type="text" id="wi-script-name" value="prism-proxy" placeholder="Имя скрипта воркера" style="margin-bottom:6px;" />
+      <input type="text" id="wi-proxy-url" placeholder="URL активного базового воркер-прокси" style="margin-bottom:6px;" />
+      <button type="button" class="btn-primary" id="wi-deploy">Деплой в Cloudflare</button>
+    </div>
+  `;
 
-      container.innerHTML = `
-        <div class="panel-section" style="display:flex;flex-direction:column;gap:8px;">
-          <strong>Конструктор Cloudflare Worker Proxy</strong>
-          <label>
-            <span style="font-size:11px;color:var(--text-secondary);">Разрешённый домен CORS (GitHub Pages)</span>
-            <input type="text" id="wk-origin" value="${escapeHtml(config.allowedOrigin)}" />
-          </label>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;">
-            <label style="display:flex;align-items:center;gap:4px;">
-              <input type="checkbox" id="wk-ratelimit" ${config.enableRateLimit ? 'checked' : ''} style="width:auto;" />
-              Rate Limiter
-            </label>
-            <label style="display:flex;align-items:center;gap:4px;">
-              <input type="checkbox" id="wk-cache" ${config.enableCache ? 'checked' : ''} style="width:auto;" />
-              Кэш GET
-            </label>
-            <label style="display:flex;align-items:center;gap:4px;">
-              <input type="checkbox" id="wk-retry" ${config.enableRetry ? 'checked' : ''} style="width:auto;" />
-              Серверный Retry
-            </label>
-          </div>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button type="button" class="btn-secondary" id="wk-regenerate">Сгенерировать скрипт</button>
-            <button type="button" class="btn-primary" id="wk-copy">Копировать JS в 1 клик</button>
-          </div>
-          <div style="font-size:11px;color:${syntax.valid ? 'var(--status-done)' : 'var(--status-error)'};">
-            Синтаксис: ${syntax.valid ? 'OK (готов к вставке в Cloudflare Dashboard)' : escapeHtml(syntax.error)}
-          </div>
-          <textarea id="wk-code-editor" rows="12" style="font-family:var(--font-mono);font-size:11px;">${escapeHtml(code)}</textarea>
-          ${statusMsg ? `<div style="font-size:12px;color:var(--accent-primary);">${escapeHtml(statusMsg)}</div>` : ''}
-        </div>
+  const codeArea = container.querySelector('#wi-code');
+  const statusEl = container.querySelector('#wi-status');
 
-        <div class="panel-section" style="display:flex;flex-direction:column;gap:6px;">
-          <strong>Прямой деплой через Cloudflare API (опционально)</strong>
-          <input type="text" id="wk-proxy-url" placeholder="URL активного базового прокси (*.workers.dev)" />
-          <input type="text" id="wk-account-id" placeholder="Cloudflare Account ID" />
-          <input type="text" id="wk-script-name" value="prism-ai-proxy" placeholder="Имя воркера" />
-          <input type="password" id="wk-api-token" placeholder="Cloudflare API Token (Workers Scripts:Edit)" />
-          <button type="button" class="btn-secondary" id="wk-deploy-btn">Опубликовать Worker через API</button>
-        </div>
-      `;
+  const regenerate = () => {
+    codeArea.value = generateCloudflareWorkerScript({
+      allowedOrigin: container.querySelector('#wi-origin').value.trim() || '*',
+      defaultTargetBase: container.querySelector('#wi-target').value.trim() || 'https://api.openai.com/v1',
+      enableRateLimit: container.querySelector('#wi-ratelimit').checked,
+      enableRetry: container.querySelector('#wi-retry').checked,
+      enableCache: container.querySelector('#wi-cache').checked
+    });
+  };
 
-      container.querySelector('#wk-regenerate')?.addEventListener('click', () => {
-        config = {
-          allowedOrigin: container.querySelector('#wk-origin')?.value.trim() || '*',
-          enableRateLimit: Boolean(container.querySelector('#wk-ratelimit')?.checked),
-          maxRequestsPerMinute: 60,
-          enableCache: Boolean(container.querySelector('#wk-cache')?.checked),
-          enableRetry: Boolean(container.querySelector('#wk-retry')?.checked)
-        };
-        code = generateCloudflareWorkerScript(config);
-        statusMsg = 'Код воркера пересобран.';
-        render();
+  regenerate();
+
+  container.querySelector('#wi-generate').addEventListener('click', () => {
+    regenerate();
+    statusEl.textContent = '✓ Код Cloudflare Worker обновлён.';
+  });
+
+  container.querySelector('#wi-validate').addEventListener('click', () => {
+    const res = validateWorkerScriptSyntax(codeArea.value);
+    statusEl.textContent = res.valid ? '✓ Синтаксис корректен.' : `✕ ${res.error}`;
+  });
+
+  container.querySelector('#wi-copy').addEventListener('click', async () => {
+    await navigator.clipboard?.writeText(codeArea.value);
+    statusEl.textContent = '✓ Код скопирован в буфер обмена.';
+  });
+
+  container.querySelector('#wi-deploy').addEventListener('click', async () => {
+    try {
+      statusEl.textContent = 'Выполняется деплой...';
+      const res = await deployWorkerViaProxy({
+        accountId: container.querySelector('#wi-acc-id').value.trim(),
+        apiToken: container.querySelector('#wi-api-token').value.trim(),
+        scriptName: container.querySelector('#wi-script-name').value.trim(),
+        proxyWorkerUrl: container.querySelector('#wi-proxy-url').value.trim(),
+        scriptContent: codeArea.value
       });
+      statusEl.textContent = `✓ Воркер «${res.scriptName}» успешно опубликован.`;
+    } catch (err) {
+      statusEl.textContent = `✕ ${err.message}`;
+    }
+  });
 
-      container.querySelector('#wk-code-editor')?.addEventListener('input', (e) => {
-        code = e.target.value;
-      });
+  const cleanup = () => {};
+  signal?.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
 
-      container.querySelector('#wk-copy')?.addEventListener('click', async () => {
-        if (navigator.clipboard) {
-          await navigator.clipboard.writeText(code).catch(() => {});
-          statusMsg = 'Скрипт скопирован в буфер обмена. Вставьте его в Cloudflare Workers Dashboard.';
-          render();
-        }
-      });
-
-      container.querySelector('#wk-deploy-btn')?.addEventListener('click', async () => {
-        const proxyUrl = container.querySelector('#wk-proxy-url')?.value.trim();
-        const accountId = container.querySelector('#wk-account-id')?.value.trim();
-        const scriptName = container.querySelector('#wk-script-name')?.value.trim() || 'prism-ai-proxy';
-        const apiToken = container.querySelector('#wk-api-token')?.value.trim();
-
-        statusMsg = 'Выполняется публикация воркера...';
-        render();
-
-        try {
-          const res = await deployCloudflareWorkerViaProxy({
-            proxyUrl,
-            accountId,
-            scriptName,
-            apiToken,
-            scriptCode: code
-          });
-          statusMsg = `Успешно развёрнуто: ${res.scriptName}`;
-        } catch (err) {
-          statusMsg = `Ошибка деплоя: ${err.message}`;
-        }
-        render();
-      });
-    };
-
-    render();
-  }
-};
+export class WorkerIdePanel {
+  constructor(ctx) { this._ctx = ctx; }
+  mount(container) { this._unmount = mountWorkerIdePanel({ ...this._ctx, container }); return this._unmount; }
+  unmount() { this._unmount?.(); }
+}

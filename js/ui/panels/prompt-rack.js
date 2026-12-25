@@ -1,209 +1,113 @@
 /**
  * @fileoverview Модульный конструктор системной инструкции агента (Prompt Rack — ТЗ 6).
- * Поддерживает слои (Персона, Правила, Переменные, Выходной формат), живой предпросмотр,
- * версионирование последних 10 ревизий и выбор выходного контракта (text/json/code/verdict).
  * @module ui/panels/prompt-rack
  */
 
-import { compileAgentPrompt } from '../../domain/prompt-compiler.js';
+import { compileAgentSystemPrompt } from '../../domain/prompt-compiler.js';
 import { escapeHtml } from '../../security/sanitizer.js';
 
-export const PromptRackPanel = {
-  id: 'panel.promptRack',
-  name: 'Prompt Rack',
-  kind: 'panel',
-  mode: 'pro',
-  icon: 'PR',
-  coreApiVersion: '1.0',
+export function mountPromptRackPanel({ container, store, workspaceRepo, signal }) {
+  if (!container) return () => {};
+  let selectedAgentId = null;
 
-  mount(container, ctx, signal) {
-    const { store } = ctx;
-    let selectedAgentId = null;
+  const render = () => {
+    const ws = store.get('workspace');
+    if (!ws || !ws.agents?.length) {
+      container.innerHTML = '<div style="padding:12px;color:var(--text-muted);">Нет агентов в комнате.</div>';
+      return;
+    }
+    if (!selectedAgentId || !ws.agents.some((a) => a.id === selectedAgentId)) {
+      selectedAgentId = ws.agents[0].id;
+    }
+    const agent = ws.agents.find((a) => a.id === selectedAgentId);
+    const layers = agent.promptLayers || [];
+    const preview = compileAgentSystemPrompt({ agent, workspace: ws, mode: 'pro' });
 
-    const render = () => {
-      const workspace = store.get('workspace');
-      const agents = workspace.agents || [];
-      if (agents.length === 0) {
-        container.innerHTML = '<div class="panel-section" style="color:var(--text-muted);">Добавьте агента в Patchbay для настройки Prompt Rack.</div>';
-        return;
-      }
-
-      if (!selectedAgentId || !agents.some((a) => a.id === selectedAgentId)) {
-        selectedAgentId = agents[0].id;
-      }
-
-      const agent = agents.find((a) => a.id === selectedAgentId);
-      const preview = compileAgentPrompt({
-        agent,
-        mode: 'pro',
-        contextVars: {
-          ...(workspace.variables || {}),
-          room_topic: workspace.name || '',
-          user_input: '(пример запроса пользователя)',
-          last_agent_output: '(ответ предыдущего шага)'
-        }
-      });
-
-      container.innerHTML = `
-        <div class="panel-section" style="display:flex;flex-direction:column;gap:8px;">
-          <label>
-            <span style="font-size:11px;color:var(--text-secondary);">Редактируемый агент</span>
-            <select id="pr-agent-select">
-              ${agents
-                .map(
-                  (a) =>
-                    `<option value="${escapeHtml(a.id)}" ${a.id === agent.id ? 'selected' : ''}>${escapeHtml(
-                      a.name
-                    )} (@${escapeHtml(a.id)})</option>`
-                )
-                .join('')}
-            </select>
-          </label>
-
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-            <label>
-              <span style="font-size:11px;color:var(--text-secondary);">Контракт выхода</span>
-              <select id="pr-contract-format">
-                ${['text', 'json', 'code', 'verdict']
-                  .map(
-                    (fmt) =>
-                      `<option value="${fmt}" ${agent.outputContract?.format === fmt ? 'selected' : ''}>${fmt.toUpperCase()}</option>`
-                  )
-                  .join('')}
-              </select>
-            </label>
-            <label style="display:flex;align-items:flex-end;gap:6px;padding-bottom:6px;">
-              <input type="checkbox" id="pr-auto-repair" ${agent.outputContract?.autoRepair ? 'checked' : ''} style="width:auto;" />
-              <span style="font-size:12px;">Авто-исправление (1x)</span>
-            </label>
-          </div>
+    container.innerHTML = `
+      <div class="panel-section">
+        <label style="font-size:12px;color:var(--text-secondary);">Агент:</label>
+        <select id="pr-agent-select" style="margin:4px 0 8px;">
+          ${ws.agents.map((a) => `<option value="${escapeHtml(a.id)}" ${a.id === agent.id ? 'selected' : ''}>${escapeHtml(a.name)} (@${escapeHtml(a.id)})</option>`).join('')}
+        </select>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <strong>Слои Prompt Rack (${layers.length})</strong>
+          <button type="button" class="btn-secondary" id="pr-add-layer" style="height:24px;padding:0 8px;">+ Слой</button>
         </div>
-
-        <div class="panel-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong>Слои Prompt Rack (${agent.promptRack.length})</strong>
-            <div style="display:flex;gap:4px;">
-              <button type="button" class="btn-secondary" id="pr-save-rev" title="Сохранить ревизию">Сохранить ревизию</button>
-              <button type="button" class="btn-primary" id="pr-add-layer">+ Слой</button>
-            </div>
-          </div>
-
-          <div style="display:flex;flex-direction:column;gap:8px;">
-            ${agent.promptRack
-              .map(
-                (layer) => `
-              <div class="rack-layer">
-                <div class="rack-layer-header">
-                  <label style="display:flex;align-items:center;gap:6px;">
-                    <input type="checkbox" data-pr-layer-toggle="${escapeHtml(layer.id)}" ${layer.enabled !== false ? 'checked' : ''} style="width:auto;" />
-                    <strong>${escapeHtml(layer.title)}</strong>
+        <div id="pr-layers">
+          ${layers
+            .map(
+              (l, idx) => `
+              <div class="rack-layer ${l.enabled === false ? 'is-disabled' : ''}">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <label style="font-size:12px;font-weight:600;">
+                    <input type="checkbox" data-toggle-layer="${idx}" ${l.enabled !== false ? 'checked' : ''} />
+                    ${escapeHtml(l.title || `Слой ${idx + 1}`)}
                   </label>
-                  <button type="button" class="btn-icon" data-pr-layer-del="${escapeHtml(layer.id)}">✕</button>
+                  <button type="button" class="btn-danger" data-del-layer="${idx}" style="height:20px;padding:0 6px;">✕</button>
                 </div>
-                <textarea rows="3" data-pr-layer-text="${escapeHtml(layer.id)}" style="font-family:var(--font-mono);font-size:12px;">${escapeHtml(
-                  layer.content
-                )}</textarea>
+                <textarea class="code-input" rows="2" data-edit-layer="${idx}">${escapeHtml(l.content || '')}</textarea>
               </div>
             `
-              )
-              .join('')}
-          </div>
+            )
+            .join('')}
         </div>
+        <button type="button" class="btn-primary" id="pr-save" style="width:100%;margin-top:6px;">Сохранить промпт</button>
+      </div>
 
-        <div class="panel-section">
-          <strong>Живой предпросмотр скомпилированного промпта</strong>
-          <pre style="margin-top:6px;padding:8px;background:var(--bg-surface-0);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);font-size:11px;white-space:pre-wrap;max-height:180px;overflow-y:auto;">${escapeHtml(
-            preview.compiledPrompt || '(пусто)'
-          )}</pre>
-        </div>
-      `;
+      <div class="panel-section">
+        <h4 style="margin:0 0 6px;">Живой предпросмотр скомпилированного стека</h4>
+        <pre style="font-size:11px;background:var(--bg-canvas);padding:8px;border-radius:4px;white-space:pre-wrap;">${escapeHtml(preview)}</pre>
+      </div>
+    `;
 
-      const updateAgent = (updater) => {
-        const ws = store.get('workspace');
-        store.set(
-          'workspace.agents',
-          ws.agents.map((a) => (a.id === agent.id ? updater(structuredClone(a)) : a))
-        );
-      };
+    container.querySelector('#pr-agent-select')?.addEventListener('change', (e) => {
+      selectedAgentId = e.target.value;
+      render();
+    });
 
-      container.querySelector('#pr-agent-select')?.addEventListener('change', (e) => {
-        selectedAgentId = e.target.value;
+    container.querySelector('#pr-add-layer')?.addEventListener('click', async () => {
+      const nextLayers = [...layers, { id: `layer-${Date.now()}`, title: 'Новый слой', enabled: true, content: '' }];
+      const nextAgents = ws.agents.map((a) => (a.id === agent.id ? { ...a, promptLayers: nextLayers } : a));
+      const updated = { ...ws, agents: nextAgents };
+      store.set('workspace', updated);
+      await workspaceRepo?.save(updated);
+      render();
+    });
+
+    container.querySelectorAll('[data-del-layer]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.dataset.delLayer);
+        const nextLayers = layers.filter((_, i) => i !== idx);
+        const nextAgents = ws.agents.map((a) => (a.id === agent.id ? { ...a, promptLayers: nextLayers } : a));
+        const updated = { ...ws, agents: nextAgents };
+        store.set('workspace', updated);
+        await workspaceRepo?.save(updated);
         render();
       });
+    });
 
-      container.querySelector('#pr-contract-format')?.addEventListener('change', (e) => {
-        updateAgent((a) => {
-          a.outputContract.format = e.target.value;
-          return a;
-        });
+    container.querySelector('#pr-save')?.addEventListener('click', async () => {
+      const updatedLayers = layers.map((l, idx) => {
+        const chk = container.querySelector(`[data-toggle-layer="${idx}"]`);
+        const txt = container.querySelector(`[data-edit-layer="${idx}"]`);
+        return { ...l, enabled: chk ? chk.checked : true, content: txt ? txt.value : l.content };
       });
+      const nextAgents = ws.agents.map((a) => (a.id === agent.id ? { ...a, promptLayers: updatedLayers } : a));
+      const updated = { ...ws, agents: nextAgents };
+      store.set('workspace', updated);
+      await workspaceRepo?.save(updated);
+      render();
+    });
+  };
 
-      container.querySelector('#pr-auto-repair')?.addEventListener('change', (e) => {
-        updateAgent((a) => {
-          a.outputContract.autoRepair = Boolean(e.target.checked);
-          return a;
-        });
-      });
+  render();
+  const cleanup = () => {};
+  signal?.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
 
-      container.querySelector('#pr-add-layer')?.addEventListener('click', () => {
-        updateAgent((a) => {
-          a.promptRack.push({
-            id: `layer-${Date.now()}`,
-            type: 'custom',
-            title: `Слой #${a.promptRack.length + 1}`,
-            content: 'Дополнительная инструкция с переменными {{date}}',
-            enabled: true
-          });
-          return a;
-        });
-      });
-
-      container.querySelector('#pr-save-rev')?.addEventListener('click', () => {
-        updateAgent((a) => {
-          const revs = Array.isArray(a.promptRevisions) ? a.promptRevisions : [];
-          revs.push({
-            savedAt: Date.now(),
-            promptRack: structuredClone(a.promptRack)
-          });
-          a.promptRevisions = revs.slice(-10);
-          return a;
-        });
-      });
-
-      container.querySelectorAll('[data-pr-layer-toggle]').forEach((chk) => {
-        chk.addEventListener('change', () => {
-          const lid = chk.getAttribute('data-pr-layer-toggle');
-          updateAgent((a) => {
-            const l = a.promptRack.find((x) => x.id === lid);
-            if (l) l.enabled = chk.checked;
-            return a;
-          });
-        });
-      });
-
-      container.querySelectorAll('[data-pr-layer-text]').forEach((ta) => {
-        ta.addEventListener('change', () => {
-          const lid = ta.getAttribute('data-pr-layer-text');
-          updateAgent((a) => {
-            const l = a.promptRack.find((x) => x.id === lid);
-            if (l) l.content = ta.value;
-            return a;
-          });
-        });
-      });
-
-      container.querySelectorAll('[data-pr-layer-del]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const lid = btn.getAttribute('data-pr-layer-del');
-          updateAgent((a) => {
-            a.promptRack = a.promptRack.filter((x) => x.id !== lid);
-            return a;
-          });
-        });
-      });
-    };
-
-    store.watch('workspace.agents', render, { signal });
-    render();
-  }
-};
+export class PromptRackPanel {
+  constructor(ctx) { this._ctx = ctx; }
+  mount(container) { this._unmount = mountPromptRackPanel({ ...this._ctx, container }); return this._unmount; }
+  unmount() { this._unmount?.(); }
+}

@@ -1,171 +1,160 @@
 /**
- * @fileoverview Визуальный граф-конструктор связей и матрица маршрутизации (Patchbay Canvas — ТЗ 6, 12).
- * Позволяет добавлять агентов, настраивать приоритеты правил маршрутизации и визуально коммутировать узлы.
+ * @fileoverview Визуальный граф-конструктор узлов и матрица маршрутизации (Patchbay Canvas — ТЗ 6, 12).
  * @module ui/panels/patchbay-canvas
  */
 
-import { BUS_TYPE } from '../../core/types.js';
 import { createAgentSchema, createRoutingRuleSchema } from '../../domain/schemas.js';
 import { escapeHtml } from '../../security/sanitizer.js';
-import { renderStatusBadge } from '../components/status-badge.js';
 
-export const PatchbayCanvasPanel = {
-  id: 'panel.patchbay',
-  name: 'Patchbay / Маршрутизация',
-  kind: 'panel',
-  mode: 'pro',
-  icon: 'PB',
-  coreApiVersion: '1.0',
+export function mountPatchbayPanel({ container, store, workspaceRepo, signal }) {
+  if (!container) return () => {};
 
-  mount(container, ctx, signal) {
-    const { store } = ctx;
+  const render = () => {
+    const ws = store.get('workspace');
+    if (!ws) return;
+    const agents = ws.agents || [];
+    const rules = ws.routingRules || [];
 
-    const render = () => {
-      const workspace = store.get('workspace');
-      const statuses = store.get('runtime.agentStatuses') || {};
-      const agents = workspace.agents || [];
-      const rules = [...(workspace.routingRules || [])].sort((a, b) => (a.priority ?? 100) - (b.priority ?? 100));
-
-      container.innerHTML = `
-        <div class="panel-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong>Узлы комнаты (${agents.length})</strong>
-            <button type="button" class="btn-primary" id="pb-add-agent">+ Агент</button>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:6px;">
-            ${agents
-              .map(
-                (a) => `
-              <div class="rack-layer">
-                <div class="rack-layer-header">
-                  <span><strong>@${escapeHtml(a.id)}</strong> (${escapeHtml(a.name)})</span>
-                  ${renderStatusBadge({ status: statuses[a.id] || 'Standby' })}
+    container.innerHTML = `
+      <div class="panel-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h4 style="margin:0;">Узлы-агенты комнаты (${agents.length})</h4>
+          <button type="button" class="btn-primary" id="pb-add-agent" style="height:26px;">+ Агент</button>
+        </div>
+        <div>
+          ${agents
+            .map(
+              (a) => `
+              <div class="rack-layer" style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+                <div style="font-size:12px;">
+                  <strong>@${escapeHtml(a.id)}</strong> · ${escapeHtml(a.name)}<br/>
+                  <span style="color:var(--text-muted);">Модель: ${escapeHtml(a.modelId)}</span>
                 </div>
-                <div style="font-size:11px;color:var(--text-secondary);display:flex;justify-content:space-between;align-items:center;">
-                  <span>Модель: ${escapeHtml(a.modelId)}</span>
-                  <div style="display:flex;gap:4px;">
-                    <button type="button" class="btn-icon" data-pb-clone-agent="${escapeHtml(a.id)}" title="A/B клонирование">Клон</button>
-                    <button type="button" class="btn-icon" data-pb-del-agent="${escapeHtml(a.id)}" title="Удалить агента">✕</button>
-                  </div>
+                <div style="display:flex;gap:4px;">
+                  <button type="button" class="btn-icon" data-clone-agent="${escapeHtml(a.id)}" title="A/B клонировать" style="height:24px;padding:0 6px;">⧉</button>
+                  <button type="button" class="btn-danger" data-del-agent="${escapeHtml(a.id)}" style="height:24px;padding:0 6px;">✕</button>
                 </div>
               </div>
             `
-              )
-              .join('') || '<div style="color:var(--text-muted);font-size:12px;">Нет добавленных агентов.</div>'}
-          </div>
+            )
+            .join('')}
         </div>
+      </div>
 
-        <div class="panel-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <strong>Матрица маршрутизации (${rules.length})</strong>
-            <button type="button" class="btn-secondary" id="pb-add-rule">+ Правило</button>
-          </div>
-          <svg width="100%" height="${Math.max(70, agents.length * 36)}" style="background:var(--bg-surface-0);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);margin-bottom:8px;">
-            ${agents
-              .map((a, idx) => {
-                const y = 22 + idx * 32;
-                return `
-                  <circle cx="24" cy="${y}" r="6" fill="var(--accent-primary)"></circle>
-                  <text x="38" y="${y + 4}" fill="var(--text-primary)" font-size="11" font-family="var(--font-mono)">@${escapeHtml(a.id)}</text>
-                  <line x1="150" y1="${y}" x2="240" y2="${y}" stroke="var(--border-strong)" stroke-dasharray="3,3"></line>
-                  <circle cx="246" cy="${y}" r="5" fill="var(--status-done)"></circle>
-                `;
-              })
-              .join('')}
-          </svg>
-
-          <div style="display:flex;flex-direction:column;gap:6px;">
-            ${rules
-              .map(
-                (r) => `
-              <div class="rack-layer">
-                <div class="rack-layer-header">
-                  <label style="display:flex;align-items:center;gap:6px;">
-                    <input type="checkbox" data-pb-toggle-rule="${escapeHtml(r.id)}" ${r.enabled !== false ? 'checked' : ''} style="width:auto;" />
-                    <span>[P:${r.priority}] ${escapeHtml(r.name)}</span>
-                  </label>
-                  <button type="button" class="btn-icon" data-pb-del-rule="${escapeHtml(r.id)}">✕</button>
+      <div class="panel-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <h4 style="margin:0;">Правила маршрутизации (${rules.length})</h4>
+          <button type="button" class="btn-secondary" id="pb-add-rule" style="height:26px;">+ Правило</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+          <select id="pb-rule-type">
+            <option value="mention">@mention</option>
+            <option value="all">@all (все)</option>
+            <option value="keyword_regex">Regex / Ключевое слово</option>
+            <option value="json_field">JSON-поле</option>
+            <option value="step_number">Номер шага</option>
+            <option value="barrier">Barrier (ожидание узлов)</option>
+            <option value="manual">Ручной триггер</option>
+          </select>
+          <input type="text" id="pb-rule-val" placeholder="Условие (напр. critic или a,b)" />
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+          <input type="text" id="pb-rule-targets" placeholder="Цели через запятую (id агентов)" />
+          <select id="pb-rule-bus">
+            <option value="public">Шина: Public</option>
+            <option value="internal">Шина: Internal (скрытая)</option>
+          </select>
+        </div>
+        <div>
+          ${rules
+            .map(
+              (r) => `
+              <div class="rack-layer" style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+                <div>
+                  <strong>#${r.priority} ${escapeHtml(r.name)}</strong> [${escapeHtml(r.conditionType)}]<br/>
+                  <span style="color:var(--text-secondary);">→ ${(r.targetAgentIds || []).join(', ') || 'все'} (${escapeHtml(r.targetBus)})</span>
                 </div>
-                <div style="font-size:11px;color:var(--text-secondary);">
-                  Условие: <code>${escapeHtml(r.conditionType)}</code> (${escapeHtml(String(r.conditionValue || '*'))}) → Шина: <code>${escapeHtml(r.targetBus)}</code>
-                </div>
+                <button type="button" class="btn-danger" data-del-rule="${escapeHtml(r.id)}" style="height:24px;padding:0 6px;">✕</button>
               </div>
             `
-              )
-              .join('')}
-          </div>
+            )
+            .join('')}
         </div>
-      `;
+      </div>
+    `;
 
-      container.querySelector('#pb-add-agent')?.addEventListener('click', () => {
-        const ws = store.get('workspace');
-        const idx = ws.agents.length + 1;
-        const created = createAgentSchema({
-          id: `agent_${idx}`,
-          name: `Агент #${idx}`,
-          providerId: store.get('studio.providers')?.[0]?.id || 'mock-provider',
-          modelId: store.get('studio.providers')?.[0]?.models?.[0] || 'mock-gpt-4o'
-        });
-        store.set('workspace.agents', [...ws.agents, created]);
+    container.querySelector('#pb-add-agent')?.addEventListener('click', async () => {
+      const idx = agents.length + 1;
+      const nextAgent = createAgentSchema({ id: `agent_${idx}`, name: `Агент ${idx}` });
+      const updated = { ...ws, agents: [...agents, nextAgent] };
+      store.set('workspace', updated);
+      await workspaceRepo?.save(updated);
+      render();
+    });
+
+    container.querySelectorAll('[data-clone-agent]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const src = agents.find((a) => a.id === btn.dataset.cloneAgent);
+        if (!src) return;
+        const clone = createAgentSchema({ ...src, id: `${src.id}_b`, name: `${src.name} (B)` });
+        const updated = { ...ws, agents: [...agents, clone] };
+        store.set('workspace', updated);
+        await workspaceRepo?.save(updated);
+        render();
       });
+    });
 
-      container.querySelectorAll('[data-pb-clone-agent]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-pb-clone-agent');
-          const ws = store.get('workspace');
-          const orig = ws.agents.find((a) => a.id === id);
-          if (!orig) return;
-          const clone = structuredClone(orig);
-          clone.id = `${orig.id}_b`;
-          clone.name = `${orig.name} (B)`;
-          store.set('workspace.agents', [...ws.agents, clone]);
-        });
+    container.querySelectorAll('[data-del-agent]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const updated = { ...ws, agents: agents.filter((a) => a.id !== btn.dataset.delAgent) };
+        store.set('workspace', updated);
+        await workspaceRepo?.save(updated);
+        render();
       });
+    });
 
-      container.querySelectorAll('[data-pb-del-agent]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-pb-del-agent');
-          const ws = store.get('workspace');
-          store.set('workspace.agents', ws.agents.filter((a) => a.id !== id));
-        });
+    container.querySelector('#pb-add-rule')?.addEventListener('click', async () => {
+      const conditionType = container.querySelector('#pb-rule-type').value;
+      const conditionValue = container.querySelector('#pb-rule-val').value.trim();
+      const targetAgentIds = container
+        .querySelector('#pb-rule-targets')
+        .value.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const targetBus = container.querySelector('#pb-rule-bus').value;
+      const newRule = createRoutingRuleSchema({
+        name: `Правило ${rules.length + 1}`,
+        priority: (rules.length + 1) * 10,
+        conditionType,
+        conditionValue,
+        targetAgentIds,
+        targetBus
       });
+      const updated = { ...ws, routingRules: [...rules, newRule] };
+      store.set('workspace', updated);
+      await workspaceRepo?.save(updated);
+      render();
+    });
 
-      container.querySelector('#pb-add-rule')?.addEventListener('click', () => {
-        const ws = store.get('workspace');
-        const target = ws.agents[0]?.id ? [ws.agents[0].id] : [];
-        const newRule = createRoutingRuleSchema({
-          name: `Правило #${ws.routingRules.length + 1}`,
-          priority: (ws.routingRules.length + 1) * 10,
-          conditionType: 'mention',
-          targetAgentIds: target,
-          targetBus: BUS_TYPE.PUBLIC
-        });
-        store.set('workspace.routingRules', [...ws.routingRules, newRule]);
+    container.querySelectorAll('[data-del-rule]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const updated = { ...ws, routingRules: rules.filter((r) => r.id !== btn.dataset.delRule) };
+        store.set('workspace', updated);
+        await workspaceRepo?.save(updated);
+        render();
       });
+    });
+  };
 
-      container.querySelectorAll('[data-pb-toggle-rule]').forEach((chk) => {
-        chk.addEventListener('change', () => {
-          const id = chk.getAttribute('data-pb-toggle-rule');
-          const ws = store.get('workspace');
-          store.set(
-            'workspace.routingRules',
-            ws.routingRules.map((r) => (r.id === id ? { ...r, enabled: chk.checked } : r))
-          );
-        });
-      });
+  render();
+  const unsub = store.watch('workspace', render);
+  const cleanup = () => unsub();
+  signal?.addEventListener('abort', cleanup, { once: true });
+  return cleanup;
+}
 
-      container.querySelectorAll('[data-pb-del-rule]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const id = btn.getAttribute('data-pb-del-rule');
-          const ws = store.get('workspace');
-          store.set('workspace.routingRules', ws.routingRules.filter((r) => r.id !== id));
-        });
-      });
-    };
-
-    store.watch('workspace.agents', render, { signal });
-    store.watch('workspace.routingRules', render, { signal });
-    store.watch('runtime.agentStatuses', render, { signal });
-    render();
-  }
-};
+export class PatchbayCanvasPanel {
+  constructor(ctx) { this._ctx = ctx; }
+  mount(container) { this._unmount = mountPatchbayPanel({ ...this._ctx, container }); return this._unmount; }
+  unmount() { this._unmount?.(); }
+}

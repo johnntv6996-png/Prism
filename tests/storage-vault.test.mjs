@@ -1,69 +1,75 @@
-/**
- * @fileoverview Тесты IndexedDB доменов, миграций, SHA-256 пула ассетов и Web Crypto Vault (Этап P1 — ТЗ 10, 11, 15).
- * Запуск: `node --test tests/storage-vault.test.mjs`
- */
-
-import assert from 'node:assert/strict';
 import test from 'node:test';
-import { WebCryptoVault } from '../js/security/crypto-vault.js';
-import { AssetPoolManager } from '../js/storage/asset-pool.js';
-import { PrismIdbAdapter } from '../js/storage/idb-adapter.js';
-import { runIdbMigrations } from '../js/storage/migrations.js';
+import assert from 'node:assert/strict';
+import { IdbAdapter, STORAGE_DOMAINS } from '../js/storage/idb-adapter.js';
+import { runSafeMigration, restoreFromRecoverySlot } from '../js/storage/migrations.js';
 import { WorkspaceRepository } from '../js/storage/repositories.js';
+import { AssetPool } from '../js/storage/asset-pool.js';
+import { WebCryptoVault } from '../js/security/crypto-vault.js';
 
-test('IndexedDB + Миграции: сохранение снимка отката recovery_slot и изоляция Ephemeral Room', async () => {
-  const db = new PrismIdbAdapter('test-prism-db');
-  await db.open();
-  const mig = await runIdbMigrations(db, 1);
-  assert.equal(mig.toVersion, 1);
+test('IndexedDB миграции со снимком отката recovery_slot', async () => {
+  const adapter = new IdbAdapter();
+  await adapter.open();
+  await adapter.put(STORAGE_DOMAINS.WORKSPACES, { id: 'w1', name: 'Комната 1' });
 
-  const recovery = await db.get('studio_config', 'recovery_slot');
-  assert.ok(recovery);
+  const res1 = await runSafeMigration(adapter);
+  assert.equal(res1.migrated, true);
+  assert.equal(res1.version, 2);
 
-  const repo = new WorkspaceRepository(db);
-  await repo.save({ id: 'ws-normal', name: 'Обычная комната', ephemeral: false });
-  await repo.save({ id: 'ws-secret', name: 'Приватная комната', ephemeral: true });
+  const res2 = await runSafeMigration(adapter);
+  assert.equal(res2.migrated, false);
 
-  const all = await repo.list();
-  assert.equal(all.length, 1);
-  assert.equal(all[0].id, 'ws-normal');
+  await adapter.put(STORAGE_DOMAINS.WORKSPACES, { id: 'w2', name: 'Комната 2' });
+  await restoreFromRecoverySlot(adapter);
+  const rooms = await adapter.getAll(STORAGE_DOMAINS.WORKSPACES);
+  assert.equal(rooms.length, 1);
 });
 
-test('AssetPoolManager: дедупликация файлов по SHA-256 и сборка мусора Vacuum', async () => {
-  const db = new PrismIdbAdapter('test-assets-db');
-  await db.open();
-  const pool = new AssetPoolManager(db);
+test('WorkspaceRepository: изоляция приватной комнаты Ephemeral Room', async () => {
+  const adapter = new IdbAdapter();
+  await adapter.open();
+  const repo = new WorkspaceRepository(adapter);
 
-  const bytes = new TextEncoder().encode('const x = 123;');
-  const first = await pool.storeAsset({ name: 'a.js', mimeType: 'text/javascript', data: bytes });
-  const second = await pool.storeAsset({ name: 'b.js', mimeType: 'text/javascript', data: bytes });
+  await repo.save({ id: 'pub-1', name: 'Обычная' });
+  await repo.save({ id: 'eph-1', name: 'Приватная', ephemeral: true });
 
-  assert.equal(first.sha256, second.sha256);
-
-  const removed = await pool.vacuum(new Set());
-  assert.equal(removed, 1);
+  const allVisible = await repo.list();
+  assert.equal(allVisible.length, 2);
+  const onDisk = await adapter.getAll(STORAGE_DOMAINS.WORKSPACES);
+  assert.equal(onDisk.length, 1);
 });
 
-test('WebCryptoVault: AES-GCM 256-bit шифрование, блокировка и Panic Wipe', async () => {
-  const db = new PrismIdbAdapter('test-vault-db');
-  await db.open();
-  const vault = new WebCryptoVault(db);
+test('AssetPool: дедупликация по SHA-256 и Vacuum', async () => {
+  const adapter = new IdbAdapter();
+  await adapter.open();
+  const pool = new AssetPool(adapter);
+  const bytes = new TextEncoder().encode('hello prism');
+
+  const a1 = await pool.putAsset({ name: 'a.txt', mimeType: 'text/plain', data: bytes });
+  const a2 = await pool.putAsset({ name: 'b.txt', mimeType: 'text/plain', data: bytes });
+  assert.equal(a1.sha256, a2.sha256);
+  assert.equal(a2.deduplicated, true);
+
+  const vac = await pool.vacuum(new Set());
+  assert.equal(vac.removedCount, 1);
+});
+
+test('WebCryptoVault: шифрование AES-GCM, блокировка и Panic Wipe', async () => {
+  const adapter = new IdbAdapter();
+  await adapter.open();
+  const vault = new WebCryptoVault(adapter, { autoLockMs: 0 });
   await vault.init();
 
-  await vault.setSecret('openai-key', 'sk-proj-secret123456');
-  assert.equal(vault.getSecret('openai-key'), 'sk-proj-secret123456');
-
-  await vault.enableMasterPassword('super-strong-pass');
-  assert.equal(vault.isEncryptedMode, true);
-
+  await vault.setSecret('p1', 'sk-secret-1234567890');
+  await vault.enableMasterPassword('pass1234');
   vault.lock();
-  assert.equal(vault.isLocked, true);
-  assert.equal(vault.getSecret('openai-key'), null);
+  assert.equal(vault.getSecret('p1'), null);
 
-  await assert.rejects(() => vault.unlock('wrong-pass'));
-  await vault.unlock('super-strong-pass');
-  assert.equal(vault.getSecret('openai-key'), 'sk-proj-secret123456');
+  await assert.rejects(() => vault.unlock('wrong'));
+  await vault.unlock('pass1234');
+  assert.equal(vault.getSecret('p1'), 'sk-secret-1234567890');
 
   await vault.panicWipe();
-  assert.equal(vault.listMaskedSecrets().length, 0);
+  assert.equal(vault.getSecret('p1'), null);
+  const records = await adapter.getAll(STORAGE_DOMAINS.VAULT_SECRETS);
+  assert.equal(records.length, 0);
 });
